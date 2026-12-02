@@ -1,0 +1,128 @@
+--- search.cpp.orig	2026-12-02 17:57:31.150275910 +0000
++++ Rapfi/search/ab/search.cpp	2026-12-02 17:57:37.471612757 +0000
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /*
+  *  Rapfi, a Gomoku/Renju playing engine supporting piskvork protocol.
+  *  Copyright (C) 2022  Rapfi developers
+@@ -237,6 +238,12 @@
+ Value search(Board &board, SearchStack *ss, Value alpha, Value beta, Depth depth, bool cutNode);
+ template <Rule Rule, NodeType NT>
+ Value vcfsearch(Board &board, SearchStack *ss, Value alpha, Value beta, Depth depth = 0.0f);
++// ---- G2 診断用の部品の切り分け (G-2025_group1 の測定のためのローカル改造。環境変数 RAPFI_ABL のビット) ----
++static int g2Abl()
++{
++    static int v = [] { const char *e = std::getenv("RAPFI_ABL"); return e ? std::atoi(e) : 0; }();
++    return v;
++}
+ template <Rule Rule, NodeType NT>
+ Value vcfdefend(Board &board, SearchStack *ss, Value alpha, Value beta, Depth depth = 0.0f);
+ 
+@@ -1064,7 +1071,7 @@
+                                       searchData->rootDelta);
+ 
+     // Policy based reduction (~59 elo)
+-    if (mp.hasPolicyScore())
++    if (!(g2Abl() & 16) && mp.hasPolicyScore())
+         r += policyReduction<Rule>(mp.curMoveScore()
+                                    * (0.1f / Evaluation::PolicyBuffer::ScoreScale));
+ 
+@@ -1202,6 +1209,10 @@
+     uint16_t oppo4 = oppo5 + board.p4Count(oppo, B_FLEX4);  // opponent straight four and five
+ 
+     // Dive into vcf search when the depth reaches zero (~17 elo)
++    if (depth <= 0.0f && (g2Abl() & 1) && !oppo5) {
++        Value qv = quickWinCheck<Rule>(board, ss->ply, beta);
++        return qv != VALUE_ZERO ? qv : Evaluation::evaluate<Rule>(board, alpha, beta);
++    }
+     if (depth <= 0.0f) {
+         return oppo5 ? vcfdefend<Rule, NT>(board, ss, alpha, beta)
+                      : vcfsearch<Rule, NT>(board, ss, alpha, beta);
+@@ -1313,21 +1324,21 @@
+     }
+ 
+     // Step 7. Razoring with VCF (~68 elo)
+-    if (!PvNode
++    if (!(g2Abl() & 2) && !PvNode
+         && (alpha < VALUE_MATE_IN_MAX_PLY || !ttHit)  // We are not searching for a short win
+         && eval + razorMargin<Rule>(depth) < alpha) {
+         return vcfsearch<Rule, NonPV>(board, ss, alpha, alpha + 1);
+     }
+ 
+     // Step 8. Futility pruning: child node (~121 elo)
+-    if (!PvNode && eval < VALUE_MATE_IN_MAX_PLY  // Do not return unproven wins
++    if (!(g2Abl() & 4) && !PvNode && eval < VALUE_MATE_IN_MAX_PLY  // Do not return unproven wins
+         && beta > VALUE_MATED_IN_MAX_PLY         // Confirm non-losing move exists
+         && eval - futilityMargin<Rule>(depth - 1, cutNode && !ttHit, improvement > 0) >= beta
+         && !((ss - 2)->moveP4[self] >= E_BLOCK4 && (ss - 4)->moveP4[self] >= E_BLOCK4))
+         return eval;
+ 
+     // Step 9. Null move pruning (~3 elo)
+-    if (!PvNode && !oppo4 && !skipMove && eval >= beta
++    if (!(g2Abl() & 64) && !PvNode && !oppo4 && !skipMove && eval >= beta
+         && board.getLastMove() != Pos::PASS  // No consecutive pass moves
+         && ss->staticEval >= beta + nullMoveMargin<Rule>(depth)) {
+         Depth r         = nullMoveReduction<Rule>(depth);
+@@ -1369,6 +1380,10 @@
+                             IIR_REDUCTION_TT_MAX[Rule]);
+ 
+     // Drop to vcfsearch if depth is below zero
++    if (depth <= 0 && (g2Abl() & 1) && !oppo5) {
++        Value qv = quickWinCheck<Rule>(board, ss->ply, beta);
++        return qv != VALUE_ZERO ? qv : Evaluation::evaluate<Rule>(board, alpha, beta);
++    }
+     if (depth <= 0)
+         return vcfsearch<Rule, NT>(board, ss, alpha, beta);
+ 
+@@ -1398,7 +1413,7 @@
+ 
+     // Fail-High reduction (~50 elo)
+     // Indicate cutNode that will probably fail high if current eval is far above beta
+-    bool likelyFailHigh = !PvNode && cutNode && eval >= beta + failHighMargin<Rule>(depth, oppo4);
++    bool likelyFailHigh = !(g2Abl() & 128) && !PvNode && cutNode && eval >= beta + failHighMargin<Rule>(depth, oppo4);
+ 
+ #ifdef POLICY_TRAINING
+     const Value         policyTraceAlpha = alpha;
+@@ -1557,7 +1572,7 @@
+         // Also skip pruning if there might be a child database record we want to read.
+         if (!RootNode && !db.checkChild && bestValue > VALUE_MATED_IN_MAX_PLY) {
+             // Move count pruning: skip move if movecount is above threshold (~107 elo)
+-            if (moveCount >= futilityMoveCount(depth, improvement > 0)) {
++            if (!(g2Abl() & 8) && moveCount >= futilityMoveCount(depth, improvement > 0)) {
+ #ifdef POLICY_TRAINING
+                 currentPolicyTrace.disposition = Tuning::PolicyTraceDisposition::MoveCountPruned;
+                 if (policyTraceCandidate)
+@@ -1581,7 +1596,7 @@
+             }
+ 
+             // Policy based pruning (~10 elo)
+-            if (mp.hasPolicyScore() && mp.curMoveScore() < policyPruningScore<Rule>(depth)) {
++            if (!(g2Abl() & 16) && mp.hasPolicyScore() && mp.curMoveScore() < policyPruningScore<Rule>(depth)) {
+ #ifdef POLICY_TRAINING
+                 currentPolicyTrace.disposition = Tuning::PolicyTraceDisposition::PolicyPruned;
+                 if (policyTraceCandidate)
+@@ -1610,12 +1625,13 @@
+         Depth extension = 0;
+ 
+         // Singular response extension for opponent B4 attack (~77 elo)
+-        if (oppo5)
++        if (oppo5 && !(g2Abl() & 256))
+             extension = OPPO5_EXT;
++        else if (oppo5) {}
+ 
+         // Singular extension: only one move fails high while other moves fails low on a search of
+         // (alpha-s, beta-s), then this move is singular and should be extended. (~52 elo)
+-        else if (!RootNode && depth >= SE_DEPTH && move == ttMove
++        else if (!(g2Abl() & 32) && !RootNode && depth >= SE_DEPTH && move == ttMove
+                  && !skipMove                                  // No recursive singular search
+                  && std::abs(ttValue) < VALUE_MATE_IN_MAX_PLY  // ttmove value is not a mate
+                  && (ttBound & BOUND_LOWER)                    // ttMove failed high last time
+@@ -1698,7 +1714,7 @@
+ 
+         // Step 15. Late move reduction (LMR). Moves are searched with a reduced
+         // depth and will be re-searched at full depth if fail high.
+-        if (depth >= 2 && moveCount > 1 + RootNode) {
++        if (!(g2Abl() & 512) && depth >= 2 && moveCount > 1 + RootNode) {
+             Depth r = computeLmrReduction<Rule, NT>(board,
+                                                     ss,
+                                                     mp,
