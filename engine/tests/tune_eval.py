@@ -86,8 +86,10 @@ def rapfi_targets(gid, ply, movestr, n, nodes, cache):
         # 1 局面ずつキャッシュに追記する (途中で止まっても続きから再開できる)
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
             f.write("\n".join(todo) + "\n")
-        proc = subprocess.Popen([sys.executable, os.path.join(HERE, "rapfi_label.py"), "--nodes", str(nodes), f.name],
-                                stdout=subprocess.PIPE, text=True)
+        cmd = [sys.executable, os.path.join(HERE, "rapfi_label.py"), "--nodes", str(nodes), f.name]
+        if LABELER == "g2":
+            cmd = [sys.executable, os.path.join(HERE, "g2_label.py"), "--ms", str(G2_MS), f.name]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
         with open(cache, "a") as out:
             for k, (p, r) in enumerate(zip(todo, proc.stdout)):
                 labels[p] = r.split()[0] if r.split() else "None"
@@ -111,6 +113,7 @@ def rapfi_targets(gid, ply, movestr, n, nodes, cache):
 
 
 RAPFI_K = 300.0
+LABELER, G2_MS = "rapfi", 1000
 
 
 def loss_grad(theta, fm, fo, y, K, l2):
@@ -143,7 +146,12 @@ ap.add_argument("--rapfi-nodes", type=int, default=20000)
 ap.add_argument("--cache", default=os.path.join(HERE, "..", "cache", "rapfi_labels.tsv"))
 ap.add_argument("--fixed", default="0,1", help="調整しない線パターンの番号 (既定 DEAD, OL)")
 ap.add_argument("--fix-tempo", action="store_true")
+ap.add_argument("--labeler", default="rapfi", choices=["rapfi", "g2"], help="g2 = G2 自身の探索の値を正解にする (案 AD。キャッシュは別にする)")
+ap.add_argument("--g2-ms", type=int, default=1000)
+ap.add_argument("--label-k", type=float, default=300.0, help="ラベルの値を勝つ確率に直す尺度")
+ap.add_argument("--model-k", type=float, default=0, help="評価の尺度 K を固定する (G2 自身のラベルでは --label-k と同じにして、評価の大きさを読みの値にそろえる)")
 a = ap.parse_args()
+LABELER, G2_MS, RAPFI_K = a.labeler, a.g2_ms, a.label_k
 
 gid, ply, y, fm, fo, movestr = load(a.games, a.rule)
 if a.rapfi:
@@ -165,7 +173,7 @@ for K in [50, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400, 3200]:
     l, _ = loss_grad(theta0, fm[~vm], fo[~vm], y[~vm], K, 0)
     if best is None or l < best[0]:
         best = (l, K)
-K = best[1]
+K = best[1] if not a.model_k else a.model_k
 print("K = %d, loss(current) train %.5f val %.5f" % (K, best[0], loss_grad(theta0, fm[vm], fo[vm], y[vm], K, 0)[0]))
 
 # Adam
