@@ -20,6 +20,7 @@
 #include "../src/dfpn.h"
 #include "../src/tz.h"
 #include "../src/vcf.h"
+#include "../src/mc.h"
 
 static Rule parse_rule(const char *s) {
     if (!s) return rule_from_gomocup(4);
@@ -569,6 +570,7 @@ static int timed(Rule rule, int ms, int threads) {
         lim.hard_ms = ms;
         lim.verbose = getenv("G2_VERBOSE") != NULL;
         lim.soft_ms = ms * search_soft_pct() / 100;
+        if (getenv("G2_DEPTH")) lim.max_depth = atoi(getenv("G2_DEPTH")), lim.hard_ms = 1 << 30, lim.soft_ms = 0;
         SearchResult r;
         search_root(&b, &lim, &r);
         printf("%d,%d %d %d %ld %d %s\n", pos_x(r.move), pos_y(r.move), r.score, r.depth, r.nodes, r.ms, r.reason);
@@ -631,6 +633,46 @@ static int msdump(Rule rule) {
     return 0;
 }
 
+// 試し打ちの勝率: 標準入力の各行 "手順[<TAB>候補;候補...]"。候補がなければ手番側の勝率、あれば候補ごとに打った後の手番側 (打った側) の勝率。
+// 環境変数 G2_MC_TOPK / G2_MC_TEMP / G2_MC_MAXPLY / G2_MC_DEF で方策を変える
+static int mc_cmd(Rule rule, int n) {
+    static Board b;
+    static char line[16384];
+    pattern_init(&rule);
+    apply_env_params(rule);
+    if (getenv("G2_MC_TOPK")) g_mc_params.topk = atoi(getenv("G2_MC_TOPK"));
+    if (getenv("G2_MC_TEMP")) g_mc_params.temp = atoi(getenv("G2_MC_TEMP"));
+    if (getenv("G2_MC_MAXPLY")) g_mc_params.maxply = atoi(getenv("G2_MC_MAXPLY"));
+    if (getenv("G2_MC_DEF")) g_mc_params.def_scale = atoi(getenv("G2_MC_DEF"));
+    uint64_t seed = 1;
+    while (fgets(line, sizeof line, stdin)) {
+        char *tab = strchr(line, '\t');
+        if (tab) *tab++ = 0;
+        board_init(&b, 15, &rule);
+        char *s = line;
+        int x, y, k;
+        while (sscanf(s, " %d,%d%n", &x, &y, &k) == 2) { board_move(&b, to_pos(x, y)); s += k; }
+        struct timespec t0, t1;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        if (!tab || !*tab || *tab == '\n') {
+            printf("%.4f", mc_value(&b, n, seed++));
+        } else {
+            s = tab;
+            while (sscanf(s, " %d,%d%n", &x, &y, &k) == 2) {
+                s += k;
+                while (*s == ';' || *s == ' ') s++;
+                board_move(&b, to_pos(x, y));
+                printf("%s%d,%d:%.4f", s == tab ? "" : " ", x, y, 1.0 - mc_value(&b, n, seed++));
+                board_undo(&b);
+            }
+        }
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        printf("\t%.1f\n", (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) * 1e-6);
+        fflush(stdout);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     board_global_init();
     srand(12345);
@@ -652,6 +694,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "timed")) return timed(rule, argc > 3 ? atoi(argv[3]) : 1000, argc > 4 ? atoi(argv[4]) : 1);
     if (!strcmp(argv[1], "msdump")) return msdump(rule);
     if (!strcmp(argv[1], "tzcheck")) return tzcheck(rule);
+    if (!strcmp(argv[1], "mc")) return mc_cmd(rule, argc > 3 ? atoi(argv[3]) : 1000);
     if (!strcmp(argv[1], "speed")) return speed(rule, argc > 3 ? atoi(argv[3]) : 8, argc > 4 ? atoi(argv[4]) : 1);
     fprintf(stderr, "unknown command\n");
     return 2;
