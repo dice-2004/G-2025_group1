@@ -1703,6 +1703,7 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
     Board *b = c->b;
     int max_depth = lim->max_depth > 0 ? lim->max_depth : MAX_PLY - 10;
     int prev_score = 0, prev_best = -1, unstable = 0;
+    double dur[MAX_PLY + 1] = {0};   // 反復ごとの時間 (根の決闘の見込み)
     for (int depth = 1; depth <= max_depth; depth++) {
         if (c->id > 0 && sp.smp_skip) {
             // 補助スレッドはスレッドごとに一部の深さを飛ばす (同じ深さを全員で読まないように)
@@ -1795,9 +1796,18 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
         if (c->dgated && now_ms() - c->t0 >= (double)lim->hard_ms * sp.dgate_soft / 100) break;
         if (lim->soft_ms > 0 && now_ms() - c->t0 >= (double)lim->soft_ms * (unstable ? sp.unstable_pct : 100) / 100) break;
         // 根の決闘: 次の反復 (前の反復の duel_pred/10 倍と見込む) が上限までに終わらないなら、ここで止めて上位の手だけを読み直す
-        if (sp.duel && c->id == 0 && lim->hard_ms > 0 && depth >= 4) {
-            double t = now_ms();
-            if (t + (t - it0) * sp.duel_pred / 10 > c->t0 + c->hard_ms) break;
+        if (sp.duel && sp.duel_pred > 0 && c->id == 0 && lim->hard_ms > 0 && depth >= 4) {
+            double t = now_ms(), next;
+            dur[depth] = t - it0;
+            if (sp.duel == 2 && depth >= 3 && dur[depth - 2] > 0.5) {
+                // 次の反復の時間を、直前 2 段の伸び (偶奇で揺れるので 2 段分の比の平方根) から見込む
+                double x = dur[depth] / dur[depth - 2], r = x > 1 ? x : 1;
+                for (int k = 0; k < 8; k++) r = 0.5 * (r + x / r);   // 平方根 (libm を使わない)
+                if (r < 1.3) r = 1.3;
+                next = dur[depth] * r * sp.duel_pred / 10;
+            } else
+                next = dur[depth] * sp.duel_pred / 10;
+            if (t + next > c->t0 + c->hard_ms) break;
         }
     }
 }
@@ -2166,7 +2176,7 @@ static void root_duel(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, S
             duel_stat[2]++;
             RootMove t = root[0]; root[0] = root[bi]; root[bi] = t;
         }
-        if (lim->verbose) fprintf(stderr, "duel depth %d: %d,%d %d / %d,%d %d -> %d,%d\n", depth, pos_x(root[bi ? bi : 0].pos), pos_y(root[bi ? bi : 0].pos), best,
+        if (lim->verbose) fprintf(stderr, "duel%s depth %d: %d,%d %d / %d,%d %d -> %d,%d\n", bi ? "-switch" : "", depth, pos_x(root[bi ? bi : 0].pos), pos_y(root[bi ? bi : 0].pos), best,
                                   pos_x(root[bi ? 0 : 1].pos), pos_y(root[bi ? 0 : 1].pos), sc[bi ? 0 : 1], pos_x(root[0].pos), pos_y(root[0].pos));
         res->move = root[0].pos;
         res->score = best;
