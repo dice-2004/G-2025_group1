@@ -421,6 +421,8 @@ static struct {
     int ts_pct;         // ルートで自分の勝ちを αβ の脅威探索 (ts.c) で調べる時間 (上限時間の %)。0 = 使わない
     int dfver_ts;       // 選んだ手の確かめ (dfver_pct): 1 = df-pn と ts に半分ずつ、2 = ts だけ
     int dfver_l3;       // 1 = その確かめを λ3 (l3.c: 静かな脅威を含む勝ち) で行う (重い。長い持ち時間向け)
+    int long_ms;        // 長い持ち時間の削り (案 AC): 1 手の上限がこの ms 以上なら ProbCut・見切り (tfut)・対数の LMR を有効にする (0 = しない)
+    int duel, duel_k, duel_min, duel_margin, duel_pred;   // 根の決闘: 本探索が soft で止まった後、残り時間で上位 1 + duel_k 手だけを 1 段深く読み直す (0 = しない)
     int lts;            // 余った時間の詰み探索 (本探索が soft で止まった後から hard まで。本探索の時間は削らない)。
                         // 1 = ルートの自分の VCT (df-pn) が打ち切りなら続きから調べる、2 = 選んだ手を打った後の相手の VCT を確かめる (verify_move)
     int lts_margin;     // その終わりを hard の何 ms 前にするか
@@ -440,7 +442,7 @@ static struct {
     .l3x = 0, .l3x_depth = 3, .l3x_min = 1, .l3x_top = 4, .l3x_ext = 1, .l3x_w = 1 << 20,
     .qfit = 0, .qfit_depth = 3, .qkeep = 0, .qkeep_min = 0, .qpot = 0, .qpot_depth = 3, .qpot_w = 1000, .qpot_tact = 99, .probcut = 0, .pc_depth = 5, .pc_margin = 300, .pc_red = 3, .pc_moves = 3, .def_scale = 52, .lmr_tact = 0, .ttfirst = 1, .tfut = 0, .tfut_margin = 600,
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
-    .smp_pick = 1, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
+    .smp_pick = 1, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
     .qdepth = 0, .q_min_p4 = P4_BLOCK4_PLUS, .soft_pct = 60, .vct_pct = 20,
     .vct_depth = 10, .def_restrict = 1, .lmp_mul = 100, .lmr_moves = 3,
     .cand_min = 0, .ext_three = 1, .vctdef_pct = 0, .unstable_pct = 100,
@@ -517,6 +519,12 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "dfver_pct")) sp.dfver_pct = (int)v;
     else if (!strcmp(name, "dfver_l3")) sp.dfver_l3 = (int)v;
     else if (!strcmp(name, "lts")) sp.lts = (int)v;
+    else if (!strcmp(name, "long_ms")) sp.long_ms = (int)v;
+    else if (!strcmp(name, "duel")) sp.duel = (int)v;
+    else if (!strcmp(name, "duel_k")) sp.duel_k = (int)v;
+    else if (!strcmp(name, "duel_min")) sp.duel_min = (int)v;
+    else if (!strcmp(name, "duel_margin")) sp.duel_margin = (int)v;
+    else if (!strcmp(name, "duel_pred")) sp.duel_pred = (int)v;
     else if (!strcmp(name, "vct_vsvcf")) sp.vct_vsvcf = (int)v;
     else if (!strcmp(name, "dgate")) sp.dgate = (int)v;
     else if (!strcmp(name, "dgate_soft")) sp.dgate_soft = (int)v;
@@ -1697,6 +1705,7 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
     Board *b = c->b;
     int max_depth = lim->max_depth > 0 ? lim->max_depth : MAX_PLY - 10;
     int prev_score = 0, prev_best = -1, unstable = 0;
+    double dur[MAX_PLY + 1] = {0};   // 反復ごとの時間 (根の決闘の見込み)
     for (int depth = 1; depth <= max_depth; depth++) {
         if (c->id > 0 && sp.smp_skip) {
             // 補助スレッドはスレッドごとに一部の深さを飛ばす (同じ深さを全員で読まないように)
@@ -1704,6 +1713,7 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
             if ((depth + SKIP_PHASE[k]) / SKIP_SIZE[k] % 2) continue;
         }
         c->root_depth = depth;
+        double it0 = now_ms();
         // 本探索の中の ts を、根の手番側が前の反復で -ts_tree_root 以下 (相手が押している) のときだけ使う
         tstree_gate = !sp.ts_tree_root || (depth > 1 && prev_score <= -sp.ts_tree_root);
         // aspiration window: 前の反復の点の周りの狭い窓で調べ、外れたら広げてやり直す
@@ -1787,6 +1797,20 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
         if (depth < sp.dgate_depth) c->dgated = 0;
         if (c->dgated && now_ms() - c->t0 >= (double)lim->hard_ms * sp.dgate_soft / 100) break;
         if (lim->soft_ms > 0 && now_ms() - c->t0 >= (double)lim->soft_ms * (unstable ? sp.unstable_pct : 100) / 100) break;
+        // 根の決闘: 次の反復 (前の反復の duel_pred/10 倍と見込む) が上限までに終わらないなら、ここで止めて上位の手だけを読み直す
+        if (sp.duel && sp.duel_pred > 0 && c->id == 0 && lim->hard_ms > 0 && depth >= 4) {
+            double t = now_ms(), next;
+            dur[depth] = t - it0;
+            if (sp.duel == 2 && depth >= 3 && dur[depth - 2] > 0.5) {
+                // 次の反復の時間を、直前 2 段の伸び (偶奇で揺れるので 2 段分の比の平方根) から見込む
+                double x = dur[depth] / dur[depth - 2], r = x > 1 ? x : 1;
+                for (int k = 0; k < 8; k++) r = 0.5 * (r + x / r);   // 平方根 (libm を使わない)
+                if (r < 1.3) r = 1.3;
+                next = dur[depth] * r * sp.duel_pred / 10;
+            } else
+                next = dur[depth] * sp.duel_pred / 10;
+            if (t + next > c->t0 + c->hard_ms) break;
+        }
     }
 }
 
@@ -2114,7 +2138,58 @@ static void late_solve(Ctx *c, Board *b, int me, int op, RootMove *root, int nr,
     }
 }
 
-void search_root(Board *b, const SearchLimits *lim, SearchResult *res) {
+// 根の決闘 (案 AB): 本探索が soft で止まって時間が余ったら、上位 1 + duel_k 手だけで 1 段深い反復を (終わる限り) 続ける。
+// 全部の手の反復は終わらないが、2〜3 手に絞れば終わることが多い。読み比べて 2 番手以下が勝てば替える
+long duel_stat[4];   // 呼んだ回数、終えた反復、手を替えた回数、終えた反復の深さの和
+static void root_duel(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, SearchResult *res) {
+    Board *b = c->b;
+    if (nr < 2 || res->depth < 2 || lim->hard_ms <= 0 || lim->ponder) return;
+    if (res->score > SCORE_WIN_MIN || res->score < -SCORE_WIN_MIN) return;
+    if (c->t0 + lim->hard_ms - now_ms() < (double)lim->hard_ms * sp.duel_min / 100) return;
+    // 今の最善手を先頭に
+    for (int i = 1; i < nr; i++)
+        if (root[i].pos == res->move) { RootMove t = root[0]; root[0] = root[i]; root[i] = t; break; }
+    int k = 1 + sp.duel_k;
+    if (k > nr) k = nr;
+    duel_stat[0]++;
+    for (int depth = res->depth + 1; depth < MAX_PLY - 10; depth++) {
+        c->root_depth = depth;
+        int best = -SCORE_INF, bi = 0, alpha = -SCORE_INF, sc[16];
+        for (int i = 0; i < k; i++) {
+            board_move(b, root[i].pos);
+            int v;
+            if (i == 0) v = -pvs(c, -SCORE_INF, SCORE_INF, depth - 1, 1, 1);
+            else {
+                int a = alpha + sp.duel_margin;
+                v = -pvs(c, -a - 1, -a, depth - 1, 1, 0);
+                if (v > a && !c->stop) v = -pvs(c, -SCORE_INF, -a, depth - 1, 1, 1);
+            }
+            board_undo(b);
+            if (c->stop) return;
+            sc[i] = v;
+            if (v > best + (i ? sp.duel_margin : 0)) {
+                best = v, bi = i;
+                if (v > alpha) alpha = v;
+            }
+        }
+        duel_stat[1]++;
+        duel_stat[3] += depth;
+        if (bi != 0) {
+            duel_stat[2]++;
+            RootMove t = root[0]; root[0] = root[bi]; root[bi] = t;
+        }
+        if (lim->verbose) fprintf(stderr, "duel%s depth %d: %d,%d %d / %d,%d %d -> %d,%d\n", bi ? "-switch" : "", depth, pos_x(root[bi ? bi : 0].pos), pos_y(root[bi ? bi : 0].pos), best,
+                                  pos_x(root[bi ? 0 : 1].pos), pos_y(root[bi ? 0 : 1].pos), sc[bi ? 0 : 1], pos_x(root[0].pos), pos_y(root[0].pos));
+        res->move = root[0].pos;
+        res->score = best;
+        res->depth = depth;
+        res->pvlen = 1;
+        res->pv[0] = root[0].pos;
+        if (best > SCORE_WIN_MIN || best < -SCORE_WIN_MIN) return;
+    }
+}
+
+static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *res) {
     Ctx *c = &ctxs[0];
     if (!lmr_table_ok) lmr_init();
     if (!pol_ok || pol_rule != b->rule.forbid_33 * 4 + b->rule.forbid_44 * 2 + b->rule.forbid_overline) {
@@ -2295,8 +2370,10 @@ void search_root(Board *b, const SearchLimits *lim, SearchResult *res) {
         if (sp.bfm == 2 && c->stop && !__atomic_load_n(&g_stop, __ATOMIC_RELAXED)) c->stop = 0, stopped = 1;
         (void)stopped;
         if (!c->stop && res->move >= 0 && res->score < SCORE_WIN_MIN && res->score > -SCORE_WIN_MIN) bf_search(c, root, nr, lim, res);
-    } else
+    } else {
         iterate(c, root, nr, lim, res);
+        if (sp.duel && !c->stop) root_duel(c, root, nr, lim, res);
+    }
     __atomic_store_n(&g_stop, 1, __ATOMIC_RELAXED);
     res->nodes = c->nodes;
     for (int t = 1; t < n_threads && !lim->ponder; t++) {
@@ -2378,4 +2455,20 @@ void search_ponder_stop(void) {
     ponder_running = 0;
     tss_set_thread(0);
     fvcf_set_thread(0);
+}
+
+// 長い持ち時間 (1 手の上限が long_ms 以上) では、深い所の静かな手を大きく削る設定にする。
+// 3 秒 対 rapfi-n1m では 4 回とも既定より上 (22.5% 対 18.6%)、1 秒では差なし、300ms では悪い (2026-12-02、THINKING_LOG 10.5)
+void search_root(Board *b, const SearchLimits *lim, SearchResult *res) {
+    int on = sp.long_ms > 0 && lim->hard_ms >= sp.long_ms;
+    int pc = sp.probcut, tf = sp.tfut, ll = sp.lmr_log;
+    if (on) {
+        sp.probcut = 1, sp.tfut = 1;
+        if (sp.lmr_log != 1) sp.lmr_log = 1, lmr_table_ok = 0;
+    }
+    search_root_main(b, lim, res);
+    if (on) {
+        sp.probcut = pc, sp.tfut = tf;
+        if (sp.lmr_log != ll) sp.lmr_log = ll, lmr_table_ok = 0;
+    }
 }
