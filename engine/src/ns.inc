@@ -26,7 +26,16 @@ static void ns_lmr_init(void) {
 }
 
 long ns_stat[8];
+long ns_vstat[2][4][2];   // 葉の VCF: [四三の点あり][四の点の数 (3 以上は 3)][0 = 呼んだ、1 = 勝ち]
 long ord_stat[6];   // 並べ方の質 (深さ 2 以上の非 PV): 0 = cut した節点、1 = 1 手目で cut、2 = 3 手目までで cut、3 = cut した手の順位の和、4 = cut しなかった節点   // 0 = 葉の VCF の呼び出し、1 = その勝ち、2 = futility、3 = 手の数の枝刈り、4 = 削った手、5 = 読み直し
+
+// 子が葉のとき、葉の VCF を呼ばない形か (ns_pvs の葉と同じ条件)
+static inline int ns_leaf_novcf(const int16_t *p4) {
+    int n4 = p4[P4_BLOCK4] + p4[P4_BLOCK4_PLUS] + p4[P4_BLOCK4_FLEX3];
+    if (n4 == 0) return 1;
+    if (!sp.ns_vgate || p4[P4_BLOCK4_FLEX3] > 0) return 0;
+    return sp.ns_vgate >= 2 || n4 < 3;
+}
 
 static int ns_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, int cut) {
     Board *b = c->b;
@@ -69,8 +78,13 @@ static int ns_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (sp.ns_vcf && b->p4cnt[me][P4_BLOCK4] + b->p4cnt[me][P4_BLOCK4_PLUS] + b->p4cnt[me][P4_BLOCK4_FLEX3] > 0) {
             TssResult r;
             ns_stat[0]++;
-            if (fvcf_solve(b, me, sp.ns_vcfd, sp.ns_vcf, &r)) { ns_stat[1]++; return SCORE_WIN - ply - r.nline; }
+            int f43 = b->p4cnt[me][P4_BLOCK4_FLEX3] > 0, n4 = b->p4cnt[me][P4_BLOCK4] + b->p4cnt[me][P4_BLOCK4_PLUS] + b->p4cnt[me][P4_BLOCK4_FLEX3];
+            if (n4 > 3) n4 = 3;
+            if (sp.ns_vgate && !f43 && (sp.ns_vgate >= 2 || n4 < 3)) goto leaf_eval;
+            ns_vstat[f43][n4][0]++;
+            if (fvcf_solve(b, me, sp.ns_vcfd, sp.ns_vcf, &r)) { ns_stat[1]++; ns_vstat[f43][n4][1]++; return SCORE_WIN - ply - r.nline; }
         }
+    leaf_eval:
         return evaluate(b);
     }
 
@@ -186,7 +200,7 @@ ns_moves:
             BoardSums ls;
             board_probe_sums(b, q, me, &ls);
             if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4] &&
-                (!sp.ns_vcf || ls.p4cnt[op][P4_BLOCK4] + ls.p4cnt[op][P4_BLOCK4_PLUS] + ls.p4cnt[op][P4_BLOCK4_FLEX3] == 0) &&
+                (!sp.ns_vcf || ns_leaf_novcf(ls.p4cnt[op])) &&
                 b->nmoves + 1 < b->size * b->size && ply + 1 < MAX_PLY - 2) {
                 int ev = evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
                 if (searched == 0) v = -leaf_call(c, -beta, -alpha, ply + 1, ev);
