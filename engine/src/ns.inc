@@ -118,14 +118,22 @@ static int ns_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
     // 相手の五の点: 止めるしかない (深さは減らさない)
     int opfive = b->p4cnt[op][P4_FIVE];
+#ifdef G2_TSTAT
+    const int ts_ply = ts_p(ply), ts_t = opfive ? 0 : has_flex4(b, op) ? 1 : 2;
+    int ts_searched = 0;
+    if (depth <= 0 && !opfive) g_ts.q[ts_ply]++;
+    else g_ts.node[ts_ply][ts_t]++;
+#endif
     if (opfive) {
         if (opfive >= 2) return -(SCORE_WIN - ply - 1);
         int q = find_unique_cell(b, op, P4_FIVE);
         if (!legal(b, me, q)) return -(SCORE_WIN - ply - 1);
         if (ply < MAX_PLY) c->natt[ply] = 0;
+        TS(g_ts.exp[ts_ply][0]++; g_ts.mv[ts_ply][0][ts_cls(b->pat4[me][q], b->pat4[op][q])]++; long ts_n0 = c->nodes;)
         board_move(b, q);
         int v = -ns_pvs(c, -beta, -alpha, depth, ply + 1, is_pv, !cut && !is_pv);
         board_undo(b);
+        TS(g_ts.sub[ts_ply][0][ts_cls(b->pat4[me][q], b->pat4[op][q])] += c->nodes - ts_n0;)
         if (is_pv && !c->stop) {
             c->pv[ply][0] = q;
             memcpy(&c->pv[ply][1], c->pv[ply + 1], sizeof(int) * c->pvlen[ply + 1]);
@@ -169,8 +177,10 @@ static int ns_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         ttmove = e.move;
         if (!is_pv && e.depth >= depth) {
             int v = value_from_tt(e.value, ply);
-            if (e.flag == TT_EXACT || (e.flag == TT_LOWER && v >= beta) || (e.flag == TT_UPPER && v <= alpha))
+            if (e.flag == TT_EXACT || (e.flag == TT_LOWER && v >= beta) || (e.flag == TT_UPPER && v <= alpha)) {
+                TS(g_ts.ttcut[ts_ply][ts_t]++;)
                 return v;
+            }
         }
     }
 
@@ -215,6 +225,7 @@ static int ns_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int leaf_ok = !sp.no_leaf_probe;
 
     int best = -SCORE_INF, bestmove = -1, alpha0 = alpha, searched = 0, mcp_done = 0;
+    TS(g_ts.exp[ts_ply][ts_t]++;)
 ns_moves:
     for (int i = i0; i < n; i++) {
         pick_move(list, i, n);
@@ -248,6 +259,12 @@ ns_moves:
             else if (three) cost = sp.ns_c3;
         }
         int nd = depth - cost, v;
+#ifdef G2_TSTAT
+        const int ts_c = ts_cls(a4, d4);
+        const long ts_n0 = c->nodes;
+        ts_searched++;
+        g_ts.mv[ts_ply][ts_t][ts_c]++;
+#endif
         // 手ごとの削り (最初の手と四以外。四は ns_r4 で減らす)
         int r = 0;
         if (searched > 0 && depth >= sp.ns_lmin * NSU) {
@@ -302,6 +319,7 @@ ns_moves:
         }
         board_undo(b);
     child_done:
+        TS(g_ts.sub[ts_ply][ts_t][ts_c] += c->nodes - ts_n0;)
         if (c->stop) return 0;
         searched++;
         if (v > best) {
@@ -315,6 +333,7 @@ ns_moves:
                     c->pvlen[ply] = c->pvlen[ply + 1] + 1;
                 }
                 if (v >= beta) {
+                    TS(g_ts.cut[ts_ply][ts_t]++; g_ts.cutn[ts_ply][ts_t][ts_searched <= 1 ? 0 : ts_searched <= 3 ? 1 : ts_searched <= 8 ? 2 : 3]++;)
                     if (!is_pv && depth >= 2 * NSU) { ord_stat[0]++; ord_stat[1] += searched == 1; ord_stat[2] += searched <= 3; ord_stat[3] += searched; }
                     if (!list[i].tactical && ply < MAX_PLY && c->killer[ply][0] != q) {
                         c->killer[ply][1] = c->killer[ply][0];

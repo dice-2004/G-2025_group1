@@ -1,0 +1,201 @@
+--- a/Rapfi/search/ab/search.cpp	2026-12-03 08:00:39.980491827 +0000
++++ b/Rapfi/search/ab/search.cpp	2026-12-03 11:43:26.056216372 +0000
+@@ -1,3 +1,5 @@
++#include <cstring>
++#include <cstdio>
+ #include <cstdlib>
+ /*
+  *  Rapfi, a Gomoku/Renju playing engine supporting piskvork protocol.
+@@ -244,6 +246,43 @@
+     static int v = [] { const char *e = std::getenv("RAPFI_ABL"); return e ? std::atoi(e) : 0; }();
+     return v;
+ }
++// ---- 木の形の集計 (G-2025_group1 の測定用。環境変数 RAPFI_TSTAT = 書き出すファイル) ----
++struct G2TStat {
++    uint64_t node[64][3], early[64][3][6], q[64], ttcut[64][3], exp[64][3], mv[64][3][4], sub[64][3][4], cut[64][3], cutn[64][3][4], v;
++    char it[8192];
++    int itlen;
++};
++static G2TStat G2TS;
++static inline int g2p(int ply) { return ply < 63 ? ply : 63; }
++static inline int g2cls(int s, int o) { return s >= E_BLOCK4 ? 0 : s >= H_FLEX3 ? 1 : o >= H_FLEX3 ? 2 : 3; }
++static void g2tsDump(uint64_t nodes, int depth, Pos best)
++{
++    const char *path = std::getenv("RAPFI_TSTAT");
++    if (path) {
++        FILE *f = std::fopen(path, "a");
++        if (f) {
++            std::fprintf(f, "{\"eng\":\"rapfi\",\"nodes\":%llu,\"depth\":%d,\"best\":[%d,%d],\"v\":%llu,\"it\":[%s],\"ply\":[",
++                         (unsigned long long)nodes, depth, (int)best.x(), (int)best.y(), (unsigned long long)G2TS.v, G2TS.it);
++            for (int p = 0; p < 64; p++) {
++                std::fprintf(f, "%s[%llu", p ? "," : "", (unsigned long long)G2TS.q[p]);
++                for (int t = 0; t < 3; t++) {
++                    std::fprintf(f, ",%llu,%llu,%llu,%llu", (unsigned long long)G2TS.node[p][t], (unsigned long long)G2TS.ttcut[p][t],
++                                 (unsigned long long)G2TS.exp[p][t], (unsigned long long)G2TS.cut[p][t]);
++                    for (int c = 0; c < 4; c++) std::fprintf(f, ",%llu", (unsigned long long)G2TS.cutn[p][t][c]);
++                    for (int c = 0; c < 4; c++) std::fprintf(f, ",%llu,%llu", (unsigned long long)G2TS.mv[p][t][c], (unsigned long long)G2TS.sub[p][t][c]);
++                }
++                std::fprintf(f, "]");
++            }
++            std::fprintf(f, "],\"early\":[");
++            for (int p = 0; p < 64; p++)
++                for (int t = 0; t < 3; t++)
++                    for (int k = 0; k < 6; k++) std::fprintf(f, "%s%llu", p + t + k ? "," : "", (unsigned long long)G2TS.early[p][t][k]);
++            std::fprintf(f, "]}\n");
++            std::fclose(f);
++        }
++    }
++    std::memset(&G2TS, 0, sizeof G2TS);
++}
+ template <Rule Rule, NodeType NT>
+ Value vcfdefend(Board &board, SearchStack *ss, Value alpha, Value beta, Depth depth = 0.0f);
+ 
+@@ -356,6 +395,7 @@
+                                 ctx.timectl,
+                                 bestThread->searchDataAs<ABSearchData>()->completedDepth,
+                                 *bestThread);
++    g2tsDump(th.engine.nodesSearched(), bestThread->searchDataAs<ABSearchData>()->completedDepth, bestThread->rootMoves[0].pv[0]);
+ 
+     return &bestThread->rootMoves[0];
+ }
+@@ -468,8 +508,13 @@
+         }
+ 
+         // Send out search result of this depth
+-        if (mainThread)
++        if (mainThread) {
+             ctx.printer.printDepthCompletes(*mainThread, ctx.timectl, sd.completedDepth);
++            if (G2TS.itlen < 8000)
++                G2TS.itlen += std::snprintf(G2TS.it + G2TS.itlen, sizeof G2TS.it - G2TS.itlen, "%s[%d,%llu,%d,%d,%d,%lld]", G2TS.itlen ? "," : "",
++                    sd.rootDepth, (unsigned long long)th.engine.nodesSearched(), (int)th.rootMoves[0].pv[0].x(), (int)th.rootMoves[0].pv[0].y(),
++                    (int)th.rootMoves[0].value, (long long)ctx.timectl.elapsed());
++        }
+ 
+         // Check do we have time for the next iteration?
+         if (options.timeLimit && !th.engine.isTerminating()) {
+@@ -1214,9 +1259,13 @@
+         return qv != VALUE_ZERO ? qv : Evaluation::evaluate<Rule>(board, alpha, beta);
+     }
+     if (depth <= 0.0f) {
++        G2TS.q[g2p(ss->ply)]++;
+         return oppo5 ? vcfdefend<Rule, NT>(board, ss, alpha, beta)
+                      : vcfsearch<Rule, NT>(board, ss, alpha, beta);
+     }
++    const int g2t = oppo5 ? 0 : oppo4 ? 1 : 2, g2ply = g2p(ss->ply);
++    int g2searched = 0;
++    G2TS.node[g2ply][g2t]++;
+ 
+     int            moveCount = 0, nonMatedCount = 0;
+     Value          bestValue = -VALUE_INFINITE, value;
+@@ -1243,6 +1292,7 @@
+ 
+         // Check for immediate winning
+         if ((value = quickWinCheck<Rule>(board, ss->ply, beta)) != VALUE_ZERO) {
++            G2TS.early[g2ply][g2t][0]++;
+             // Do not return mate that longer than maxMoves option
+             if (board.nonPassMoveCount() + mate_step(value, ss->ply) > options.maxMoves)
+                 value = getDrawValue(board, options, ss->ply);
+@@ -1294,6 +1344,7 @@
+         && (ttBound & (ttValue >= beta ? BOUND_LOWER : BOUND_UPPER))) {
+         // Update move heuristics for ttMove
+         histTracker.updateTTMoveStats(depth, ttMove, ttValue, beta);
++        G2TS.ttcut[g2ply][g2t]++;
+         return ttValue;
+     }
+ 
+@@ -1327,6 +1378,7 @@
+     if (!(g2Abl() & 2) && !PvNode
+         && (alpha < VALUE_MATE_IN_MAX_PLY || !ttHit)  // We are not searching for a short win
+         && eval + razorMargin<Rule>(depth) < alpha) {
++        G2TS.early[g2ply][g2t][1]++;
+         return vcfsearch<Rule, NonPV>(board, ss, alpha, alpha + 1);
+     }
+ 
+@@ -1334,8 +1386,10 @@
+     if (!(g2Abl() & 4) && !PvNode && eval < VALUE_MATE_IN_MAX_PLY  // Do not return unproven wins
+         && beta > VALUE_MATED_IN_MAX_PLY         // Confirm non-losing move exists
+         && eval - futilityMargin<Rule>(depth - 1, cutNode && !ttHit, improvement > 0) >= beta
+-        && !((ss - 2)->moveP4[self] >= E_BLOCK4 && (ss - 4)->moveP4[self] >= E_BLOCK4))
++        && !((ss - 2)->moveP4[self] >= E_BLOCK4 && (ss - 4)->moveP4[self] >= E_BLOCK4)) {
++        G2TS.early[g2ply][g2t][2]++;
+         return eval;
++    }
+ 
+     // Step 9. Null move pruning (~3 elo)
+     if (!(g2Abl() & 64) && !PvNode && !oppo4 && !skipMove && eval >= beta
+@@ -1356,8 +1410,10 @@
+             if (value >= VALUE_MATE_IN_MAX_PLY)
+                 value = beta;
+ 
+-            if (std::abs(beta) < VALUE_MATE_IN_MAX_PLY)
++            if (std::abs(beta) < VALUE_MATE_IN_MAX_PLY) {
++                G2TS.early[g2ply][g2t][3]++;
+                 return value;
++            }
+             else {
+                 // Do verification search at high depths, with null move pruning disabled.
+                 // An all-blocked sentinel from this same-frame call carries no real
+@@ -1384,8 +1440,10 @@
+         Value qv = quickWinCheck<Rule>(board, ss->ply, beta);
+         return qv != VALUE_ZERO ? qv : Evaluation::evaluate<Rule>(board, alpha, beta);
+     }
+-    if (depth <= 0)
++    if (depth <= 0) {
++        G2TS.early[g2ply][g2t][4]++;
+         return vcfsearch<Rule, NT>(board, ss, alpha, beta);
++    }
+ 
+     // Internal iterative deepening on higher depth (~1 elo)
+     if (depth >= IID_DEPTH && !ttMove) {
+@@ -1406,6 +1464,7 @@
+ moves_loop:
+     SearchContext &ctx         = thisThread->engine.ctx;
+     uint64_t       curNumNodes = 0;
++    G2TS.exp[g2ply][g2t]++;
+     ss->dbChildWritten         = false;
+ 
+     // Calculate a complexity metric for current position
+@@ -1712,6 +1771,10 @@
+         // overlaps the whole pattern walk instead of starting after it.
+         [[maybe_unused]] HashKey childKey = board.zobristKeyAfter(move);
+         TT.prefetch(childKey);
++        const int g2c = g2cls(ss->moveP4[self], ss->moveP4[oppo]);
++        const uint64_t g2n0 = thisThread->numNodes.load(std::memory_order_relaxed);
++        g2searched++;
++        G2TS.mv[g2ply][g2t][g2c]++;
+         board.move<Rule>(move);
+         assert(board.zobristKey() == childKey);
+ 
+@@ -1805,6 +1868,7 @@
+ 
+         // Step 17. Undo move
+         board.undo<Rule>();
++        G2TS.sub[g2ply][g2t][g2c] += thisThread->numNodes.load(std::memory_order_relaxed) - g2n0;
+ 
+         if (RootNode && thisThread->isMainThread())
+             ctx.printer.printLeavingMove(*thisThread,
+@@ -1888,6 +1952,8 @@
+                     ss->updatePv(move);
+ 
+                 if (value >= beta) {
++                    G2TS.cut[g2ply][g2t]++;
++                    G2TS.cutn[g2ply][g2t][g2searched <= 1 ? 0 : g2searched <= 3 ? 1 : g2searched <= 8 ? 2 : 3]++;
+                     break;  // Fail high
+                 }
+                 else {
+@@ -2042,6 +2108,7 @@
+     const Time     policyTraceEventStart = policyTraceEnabled ? now() : Time(0);
+ #endif
+     thisThread->numNodes.fetch_add(1, std::memory_order_relaxed);
++    G2TS.v++;
+ 
+     Color self      = board.sideToMove();
+     int   moveCount = 0;
+@@ -2299,6 +2366,7 @@
+ 
+     // Step 1. Initialize node
+     SearchThread *thisThread = board.thisThread();
++    G2TS.v++;
+     thisThread->numNodes.fetch_add(1, std::memory_order_relaxed);
+ 
+     Color    self = board.sideToMove(), oppo = ~self;

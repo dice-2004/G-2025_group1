@@ -14,6 +14,13 @@ $(BUILD)/pbrain-g2: $(CORE) src/gomocup.c $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(CORE) src/gomocup.c -o $@
 
+# 木の形の集計つき (測定用。環境変数 G2_TSTAT = 書き出すファイル)。既定のビルドには入らない
+$(BUILD)/pbrain-g2-tstat: $(CORE) src/gomocup.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -DG2_TSTAT $(CORE) src/gomocup.c -o $@
+
+tstat: $(BUILD)/pbrain-g2-tstat
+
 $(BUILD)/g2-test: $(CORE) tests/g2_test.c $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(CORE) tests/g2_test.c -o $@
@@ -37,4 +44,4 @@ test: all
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test clean
+.PHONY: all test clean tstat
