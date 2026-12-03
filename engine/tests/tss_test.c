@@ -894,6 +894,7 @@ int main(int argc, char **argv) {
       if (getenv("L3_OR")) g_l3_or_nodes = atol(getenv("L3_OR")); }
     { extern int g_l3_def_min; if (getenv("L3_DEF")) g_l3_def_min = atoi(getenv("L3_DEF")); }
     if (getenv("L3_PLY")) g_l3_max_ply = atoi(getenv("L3_PLY"));
+    { extern int g_l3_root_pct; if (getenv("L3_ROOTPCT")) g_l3_root_pct = atoi(getenv("L3_ROOTPCT")); }
     if (getenv("L3_MIN")) g_l3_quiet_min = atoi(getenv("L3_MIN"));
     if (!strcmp(argv[1], "l3count")) return cmd_l3count(rule, argc > 3 ? atol(argv[3]) : 2000, argc > 4 ? atoi(argv[4]) : 0);
     if (!strcmp(argv[1], "zonecheck")) return cmd_zonecheck(rule, argc > 3 ? atol(argv[3]) : 20000);

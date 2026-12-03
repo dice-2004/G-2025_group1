@@ -1,0 +1,70 @@
+--- config.cpp.orig	2026-12-02 16:28:26.115418833 +0000
++++ Rapfi/config.cpp	2026-12-02 17:04:20.089630522 +0000
+@@ -157,6 +157,59 @@
+ /// an inline TOML model can still leave partial changes on a parse failure.
+ /// @param configStream A input stream that contains a config file.
+ /// @return Returns true if loading succeeded, otherwise returns false.
++// ---- G2 診断用の差し替え (G-2025_group1 の測定のためのローカル改造。環境変数 RAPFI_SWAP) ----
++// 1: EVALS (形の表) を G2 の式 (線の重みの和 + Pattern4 の加点) に。尺度は元の表に最小二乗で合わせる
++// 2: EVALS_THREAT (脅威の表) を 0 に
++// 4: P4SCORES (手の並べ方) を G2 の式に (自分 = G2 の値、相手 = G2 の値 × 52/64)
++#include <cstdlib>
++static void g2SwapTables()
++{
++    const char *env = std::getenv("RAPFI_SWAP");
++    int mode = env ? std::atoi(env) : 0;
++    if (!mode) return;
++    static const int LINE[12] = {1, 0, 0, 0, 4, 12, 38, 0, 265, 200, 200, 600};
++    static const int COMBO[13] = {7, 7, 0, 0, 44, 88, 197, 299, 0, 423, 2143, 800, 1500};
++    // Rapfi Pattern -> G2 の線パターン
++    static const int PMAP[PATTERN_NB] = {0, 1, 2, 3, 4, 5, 5, 5, 6, 6, 7, 7, 8, 8, 9, 11};
++    // Rapfi Pattern4 -> G2 の Pattern4 (-1 = 禁じ手で価値 0)
++    static const int P4MAP[PATTERN4_NB] = {0, -1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
++    for (Color c : {BLACK, WHITE}) {
++        int t = Evaluation::tableIndex(RENJU, c);
++        const auto &tab = (c == BLACK) ? PatternConfig::PCODERenjuBlack : PatternConfig::PCODE;
++        static double g2v[PCODE_NB];
++        static bool seen[PCODE_NB];
++        std::memset(seen, 0, sizeof seen);
++        double sxy = 0, sxx = 0, sxy2 = 0, sxx2 = 0;
++        for (int a = 0; a < PATTERN_NB; a++)
++            for (int b = a; b < PATTERN_NB; b++)
++                for (int d = b; d < PATTERN_NB; d++)
++                    for (int e = d; e < PATTERN_NB; e++) {
++                        PatternConfig::PCodeP4 pc = tab[a][b][d][e];
++                        int code = pc.pcode();
++                        int p4 = P4MAP[pc.pattern4()];
++                        double v = 0;
++                        if (p4 >= 0) v = LINE[PMAP[a]] + LINE[PMAP[b]] + LINE[PMAP[d]] + LINE[PMAP[e]] + COMBO[p4];
++                        if (seen[code]) continue;
++                        seen[code] = true;
++                        g2v[code] = v;
++                        sxy += v * Evaluation::EVALS[t][code], sxx += v * v;
++                        sxy2 += v * Evaluation::P4SCORES[t][code][0], sxx2 += v * v;
++                    }
++        double sc = sxx > 0 ? sxy / sxx : 1, sc2 = sxx2 > 0 ? sxy2 / sxx2 : 1;
++        std::fprintf(stderr, "g2swap color %d mode %d eval scale %.4f score scale %.4f\n", (int)c, mode, sc, sc2);
++        for (int code = 0; code < (int)PCODE_NB; code++) {
++            if (!seen[code]) continue;
++            if (mode & 1) Evaluation::EVALS[t][code] = (Eval)std::clamp(std::lround(g2v[code] * sc), -16384L, 16383L);
++            if (mode & 4) {
++                Evaluation::P4SCORES[t][code][0] = (Score)std::clamp(std::lround(g2v[code] * sc2), -8192L, 8191L);
++                Evaluation::P4SCORES[t][code][1] = (Score)std::clamp(std::lround(g2v[code] * sc2 * 52 / 64), -8192L, 8191L);
++            }
++        }
++        if (mode & 2) std::memset(Evaluation::EVALS_THREAT[t], 0, sizeof(Evaluation::EVALS_THREAT[t]));
++    }
++    if (mode & 8) Evaluation::resetPolicyCross();   // 8: 古典の方策の残差 (状況ごとの補正) を外す
++}
++
+ bool Config::loadConfig(std::istream &configStream)
+ {
+     if (!configStream || configStream.peek() == std::istream::traits_type::eof()) {
+@@ -201,6 +254,7 @@
+     Search::TimeCfg                      = pending.time;
+     Database::DatabaseCfg                = pending.database;
+     Evaluation::EvalCfg                  = pending.eval;
++    g2SwapTables();
+     Evaluation::refreshClassicalMarginTables();
+     Evaluation::installClassicalValueReadouts(pending.valueReadouts);
+ 

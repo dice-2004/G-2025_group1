@@ -156,6 +156,7 @@ typedef struct {
     uint32_t tzgen;
     int seval[MAX_PLY];     // 節点の静的評価 (手の数の枝刈り・futility の「評価が良くなっているか」用)
     int excl[MAX_PLY + 1];  // singular 延長の確かめで読まない手 (その手数の節点、-1 = なし)
+    uint8_t natt[MAX_PLY];  // ns: その手数で打った手が自分の三・四を作ったか (続けての攻めの判定)
     uint8_t xhalf[MAX_PLY]; // ext_three == 2 の半手の延長の繰り越し (その手数の節点に渡る)
     int keep_off;       // gen_moves: keep4 を使わない (ルートで相手に VCF/VCT があるとき。四が受けの手段になる)
     int drop4;          // gen_moves: 相手の活三を受ける節点で、受けにならない自分のただの四を除く
@@ -430,6 +431,7 @@ static struct {
     int dgate_own;      // 優勢 (点が dgate_own 以上) でルートの自分の VCT が打ち切りなら、同じく早めに止めて df-pn を続きから調べる (0 = 使わない)
     int dgate_depth;    // その打ち切りは深さ dgate_depth 以上の反復を終えてから
     int dgate, dgate_soft;   // 劣勢の局面の詰みの確かめ: 点が -dgate 以下なら上限の dgate_soft % で本探索を止め、残りで verify_move (0 = 使わない)
+    int ns, ns_c3, ns_c4, ns_lk, ns_lmin, ns_r4, ns_r3, ns_rpv, ns_rimp, ns_rh, ns_ma, ns_mb, ns_mimp, ns_m4, ns_mpv, ns_fd, ns_fm, ns_vcf, ns_vcfd, ns_rcut, ns_rmax, ns_rfloor, ns_rca, ns_rneg, b4f3, b4f3_depth, b4f3_rad, ns_vgate, ns_qd, qs4;   // b4f3: 案 AF (相手の四三の点への受けに絞る)   // 新しい探索 (ns.inc)。ns = 1 で使う
     int vct_vsvcf;      // 1 = 相手に VCF (パスしたら) があってもルートで自分の VCT (df-pn・ts) を調べる。受けを兼ねた三・四で勝てる局面を拾う
 } sp = {
     .ts_tree = 0, .ts_tree_tt = 1, .ts_tree_side = 0, .ts_tree_fail = 1, .ts_tree_pv = 0, .ts_tree_root = 0, .mcp = 0, .mcp_mul = 100, .mcp_tact = 0, .mcp_pv = 0, .fut = 0, .fut_margin = 250, .fut_depth = 99, .razor = 0, .razor_margin = 100, .razor_depth = 2, .ts_tree_depth = 3, .ts_tree_plies = 6, .ts_tree_eval = 300, .ts_pct = 20, .tpv = 0, .tpv_lazy = 1, .tp = 0, .tp_min_depth = 1, .tpo = 0, .tpo_depth = 3, .tpo_own = 1 << 20, .tpo_opp = 1 << 19, .dfver_ts = 0, .rz = 0, .rz_depth = 3, .rz_after = 2, .rz_len = 6, .rz_rad = 1, .rz_lines = 1, .rz_red = 2,
@@ -443,6 +445,8 @@ static struct {
     .qfit = 0, .qfit_depth = 3, .qkeep = 0, .qkeep_min = 0, .qpot = 0, .qpot_depth = 3, .qpot_w = 1000, .qpot_tact = 99, .probcut = 0, .pc_depth = 5, .pc_margin = 300, .pc_red = 3, .pc_moves = 3, .def_scale = 52, .lmr_tact = 0, .ttfirst = 1, .tfut = 0, .tfut_margin = 600,
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
     .smp_pick = 1, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
+    .ns = 0, .ns_c3 = 4, .ns_c4 = 4, .ns_lk = 120, .ns_lmin = 2, .ns_r4 = 4, .ns_r3 = 4, .ns_rpv = 4, .ns_rimp = 2, .ns_rh = 0,
+    .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0, .ns_qd = 0, .qs4 = 0,
     .qdepth = 0, .q_min_p4 = P4_BLOCK4_PLUS, .soft_pct = 60, .vct_pct = 20,
     .vct_depth = 10, .def_restrict = 1, .lmp_mul = 100, .lmr_moves = 3,
     .cand_min = 0, .ext_three = 1, .vctdef_pct = 0, .unstable_pct = 100,
@@ -526,6 +530,36 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "duel_margin")) sp.duel_margin = (int)v;
     else if (!strcmp(name, "duel_pred")) sp.duel_pred = (int)v;
     else if (!strcmp(name, "vct_vsvcf")) sp.vct_vsvcf = (int)v;
+    else if (!strcmp(name, "ns")) sp.ns = (int)v;
+    else if (!strcmp(name, "ns_c3")) sp.ns_c3 = (int)v;
+    else if (!strcmp(name, "ns_c4")) sp.ns_c4 = (int)v;
+    else if (!strcmp(name, "ns_lk")) sp.ns_lk = (int)v;
+    else if (!strcmp(name, "ns_lmin")) sp.ns_lmin = (int)v;
+    else if (!strcmp(name, "ns_r4")) sp.ns_r4 = (int)v;
+    else if (!strcmp(name, "ns_r3")) sp.ns_r3 = (int)v;
+    else if (!strcmp(name, "ns_rpv")) sp.ns_rpv = (int)v;
+    else if (!strcmp(name, "ns_rimp")) sp.ns_rimp = (int)v;
+    else if (!strcmp(name, "ns_rh")) sp.ns_rh = (int)v;
+    else if (!strcmp(name, "ns_ma")) sp.ns_ma = (int)v;
+    else if (!strcmp(name, "ns_mb")) sp.ns_mb = (int)v;
+    else if (!strcmp(name, "ns_mimp")) sp.ns_mimp = (int)v;
+    else if (!strcmp(name, "ns_m4")) sp.ns_m4 = (int)v;
+    else if (!strcmp(name, "ns_mpv")) sp.ns_mpv = (int)v;
+    else if (!strcmp(name, "ns_fd")) sp.ns_fd = (int)v;
+    else if (!strcmp(name, "ns_fm")) sp.ns_fm = (int)v;
+    else if (!strcmp(name, "ns_vcf")) sp.ns_vcf = (int)v;
+    else if (!strcmp(name, "ns_vcfd")) sp.ns_vcfd = (int)v;
+    else if (!strcmp(name, "ns_rcut")) sp.ns_rcut = (int)v;
+    else if (!strcmp(name, "ns_rmax")) sp.ns_rmax = (int)v;
+    else if (!strcmp(name, "ns_rfloor")) sp.ns_rfloor = (int)v;
+    else if (!strcmp(name, "ns_rca")) sp.ns_rca = (int)v;
+    else if (!strcmp(name, "ns_rneg")) sp.ns_rneg = (int)v;
+    else if (!strcmp(name, "b4f3")) sp.b4f3 = (int)v;
+    else if (!strcmp(name, "b4f3_depth")) sp.b4f3_depth = (int)v;
+    else if (!strcmp(name, "b4f3_rad")) sp.b4f3_rad = (int)v;
+    else if (!strcmp(name, "ns_vgate")) sp.ns_vgate = (int)v;
+    else if (!strcmp(name, "ns_qd")) sp.ns_qd = (int)v;
+    else if (!strcmp(name, "qs4")) sp.qs4 = (int)v;
     else if (!strcmp(name, "dgate")) sp.dgate = (int)v;
     else if (!strcmp(name, "dgate_soft")) sp.dgate_soft = (int)v;
     else if (!strcmp(name, "dgate_own")) sp.dgate_own = (int)v;
@@ -923,6 +957,34 @@ static inline int vz_gate(const Board *b, int op) {
     return 0;
 }
 // 相手 (op) にパスしたら VCT があるとき、その証明の圏に印を付ける (c->tzmark == c->tzgen)。圏が取れたら 1
+// 案 AF: 相手に四三の点 (打つと四と活三が同時にできる点) があるとき、自分の手はその四三を崩す点と自分の四だけに絞る。
+// 他の手 (静かな手・自分の三) を打つと、相手は四三を打ち、自分は四を止めるしかなく、残った活三が達四になって負ける。
+// 崩す点 = 四三の点そのものと、その点を通る三・四の線の上の空点 (±b4f3_rad。広めに取るので絞り過ぎない)。
+// 相手の四三の点の数を返す (0 なら絞らない)
+long b4f3_stat[3];
+static int b4f3_mark(Ctx *c, Board *b, int op) {
+    int x0, x1, y0, y1, cnt = 0;
+    board_area(b, 2, &x0, &x1, &y0, &y1);
+    c->tzgen++;
+    for (int y = y0; y <= y1; y++) {
+        int q = to_pos(x0, y);
+        for (int x = x0; x <= x1; x++, q++) {
+            if (b->cell[q] != EMPTY || b->pat4[op][q] != P4_BLOCK4_FLEX3 || !legal(b, op, q)) continue;
+            cnt++;
+            c->tzmark[q] = c->tzgen;
+            for (int d = 0; d < 4; d++) {
+                if (b->pat[op][q][d] < P_F3 || b->pat[op][q][d] > P_D4) continue;
+                for (int k = -sp.b4f3_rad; k <= sp.b4f3_rad; k++) {
+                    int r = q + k * DIR_OFFSET[d];
+                    if (r < 0 || r >= NCELL || b->cell[r] != EMPTY) continue;
+                    c->tzmark[r] = c->tzgen;
+                }
+            }
+        }
+    }
+    return cnt;
+}
+
 static int vz_mark(Ctx *c, Board *b, int op, long nodes) {
     DfpnResult r;
     vz_stat[0]++;
@@ -1097,6 +1159,9 @@ static inline int leaf_call(Ctx *c, int alpha, int beta, int ply, int ev) {
     return ev;
 }
 
+extern long ord_stat[6];
+static int ns_qs(Ctx *c, int alpha, int beta, int ply, int qd);
+static inline int ns_leaf_novcf(const int16_t *p4);
 static int pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv) {
     Board *b = c->b;
     // tpv == 2: 葉ではなく残り深さ 1 の局面で 1 回だけ VCF の旗 (tp.c) を調べ、補正の分だけ窓をずらして読み、値に足す
@@ -1173,6 +1238,10 @@ static int pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv) {
             leaf_stat[0]++;
             if (b->p4cnt[me][P4_BLOCK4] + b->p4cnt[me][P4_BLOCK4_PLUS] + b->p4cnt[me][P4_BLOCK4_FLEX3] == 0) leaf_stat[1]++;
         }
+        // 四の静止探索 (案 AG、ns.inc の ns_qs)
+        if (sp.qs4 && depth <= -sp.qdepth && b->p4cnt[me][P4_BLOCK4] + b->p4cnt[me][P4_BLOCK4_PLUS] + b->p4cnt[me][P4_BLOCK4_FLEX3] > 0 &&
+            !ns_leaf_novcf(b->p4cnt[me]))
+            return ns_qs(c, alpha, beta, ply, sp.qs4);
         if (depth <= -sp.qdepth) return sp.tpv == 1 ? tp_leaf_eval(b, evaluate(b), alpha, beta) : leaf_eval(b);
         if (!op_threat) {
             stand = sp.tpv == 1 ? tp_leaf_eval(b, evaluate(b), alpha, beta) : leaf_eval(b);
@@ -1279,6 +1348,10 @@ static int pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv) {
                 for (int i = 0; i < z.n; i++) c->tzmark[z.cells[i]] = c->tzgen;
             }
         }
+    }
+    if (sp.b4f3 && !tzon && !qmode && !op_threat && depth >= sp.b4f3_depth && b->p4cnt[op][P4_BLOCK4_FLEX3] > 0) {
+        b4f3_stat[0]++;
+        if (b4f3_mark(c, b, op)) { tzon = 1; tzplies = 5; b4f3_stat[1]++; }
     }
     // null move: 五目並べは石が増えて損をしない (ツークツワンクがない) ので、パスしても beta 以上なら打ち切ってよい。
     // パスした後に相手の VCF で負ける局面 (読みの深さが足りず誤る典型) は脅威圏の判定で除く
@@ -1503,7 +1576,7 @@ moves_loop:
             // 子に五・五の点・達四がある (葉にならない) ときは普通に読む
             BoardSums ls;
             board_probe_sums(b, q, me, &ls);
-            if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4] &&
+            if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4] && (!sp.qs4 || ns_leaf_novcf(ls.p4cnt[op])) &&
                 b->nmoves + 1 < b->size * b->size && ply + 1 < MAX_PLY - 2) {
                 int ev = evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
                 if (searched == 0) v = -leaf_call(c, -beta, -alpha, ply + 1, ev);
@@ -1583,6 +1656,7 @@ moves_loop:
                     c->pvlen[ply] = c->pvlen[ply + 1] + 1;
                 }
                 if (v >= beta) {
+                    if (!is_pv && !qmode && depth >= 2) { ord_stat[0]++; ord_stat[1] += searched == 1; ord_stat[2] += searched <= 3; ord_stat[3] += searched; }
                     if (!list[i].tactical && ply < MAX_PLY && c->killer[ply][0] != q) {
                         c->killer[ply][1] = c->killer[ply][0];
                         c->killer[ply][0] = q;
@@ -1632,7 +1706,8 @@ moves_loop:
             }
         goto moves_loop;
     }
-    if (excl >= 0) return searched == 0 ? alpha0 : best;   // singular の確かめ: 置換表には書かない
+    if (excl >= 0) return searched == 0 ? alpha0 : best;
+    if (!is_pv && !qmode && depth >= 2 && best < beta) ord_stat[4]++;   // singular の確かめ: 置換表には書かない
     if (searched == 0) {
         // 打てる手がない: 相手の活三を止められない (負け)、または全部禁じ手 / 静止探索で四がない
         if (op_threat) best = -(SCORE_WIN - ply - 3);
@@ -1657,6 +1732,8 @@ moves_loop:
     }
     return best;
 }
+
+#include "ns.inc"
 
 // ---------------------------------------------------------------- ルート
 
@@ -1730,7 +1807,14 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
                 int p = root[i].pos;
                 board_move(b, p);
                 int v;
-                if (searched == 0) {
+                if (sp.ns) {
+                    // 新しい探索 (ns.inc): 深さは NSU 単位
+                    if (searched == 0) v = -ns_pvs(c, -beta, -alpha, (depth - 1) * NSU, 1, 1, 0);
+                    else {
+                        v = -ns_pvs(c, -alpha - 1, -alpha, (depth - 1) * NSU, 1, 0, 1);
+                        if (v > alpha && v < beta && !c->stop) v = -ns_pvs(c, -beta, -alpha, (depth - 1) * NSU, 1, 1, 0);
+                    }
+                } else if (searched == 0) {
                     v = -pvs(c, -beta, -alpha, depth - 1, 1, 1);
                 } else {
                     v = -pvs(c, -alpha - 1, -alpha, depth - 1, 1, 0);

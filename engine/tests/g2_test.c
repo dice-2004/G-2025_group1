@@ -581,6 +581,22 @@ static int timed(Rule rule, int ms, int threads) {
             fprintf(stderr, "\n");
             memset(tstree_stat, 0, sizeof tstree_stat);
         }
+        if (getenv("G2_NSSTAT")) {
+            extern long ns_stat[8];
+            fprintf(stderr, "ns vcf calls %ld wins %ld fut %ld mcp %ld red %ld research %ld\n", ns_stat[0], ns_stat[1], ns_stat[2], ns_stat[3], ns_stat[4], ns_stat[5]);
+            memset(ns_stat, 0, sizeof ns_stat);
+            extern long ns_vstat[2][4][2];
+            for (int f = 0; f < 2; f++) for (int k = 1; k < 4; k++) fprintf(stderr, "vstat f43=%d n4=%d calls %ld wins %ld\n", f, k, ns_vstat[f][k][0], ns_vstat[f][k][1]);
+            memset(ns_vstat, 0, sizeof ns_vstat);
+            extern long qs_stat[4];
+            fprintf(stderr, "qs leaf %ld nodes %ld wins %ld\n", qs_stat[0], qs_stat[1], qs_stat[2]);
+            memset(qs_stat, 0, sizeof qs_stat);
+        }
+        if (getenv("G2_ORDSTAT")) {
+            extern long ord_stat[6];
+            fprintf(stderr, "ord cut %ld first %ld top3 %ld avgidx %.2f allnodes %ld\n", ord_stat[0], ord_stat[1], ord_stat[2], ord_stat[0] ? (double)ord_stat[3] / ord_stat[0] : 0, ord_stat[4]);
+            memset(ord_stat, 0, sizeof ord_stat);
+        }
         fflush(stdout);
     }
     return 0;

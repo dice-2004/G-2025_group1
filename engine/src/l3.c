@@ -20,7 +20,8 @@ long g_l3_stat[6];
 double g_l3_ms[4];   // 調査用: OR の VCT, 静かな手の確認, AND の dfpn+圏, AND の quick   // 調査用: OR 数, OR の子の合計, AND 数, AND の子の合計, AND の圏の失敗, AND の dfpn 失敗
 int g_l3_quiet_min = P4_FLEX2_2X;
 int g_l3_mustplay = 2;   // 1 = 受けの候補を、証明済みの受けの VCT の圏で絞る (その圏の外の受けは同じ VCT で負ける)
-long g_l3_mp_stat[3];    // 絞りを試した AND の局面、絞る前の受けの数、残った受けの数
+long g_l3_mp_stat[3];
+int g_l3_root_pct = 50;  // 最初の普通の VCT (df-pn) に使う時間の % (0 = しない)    // 絞りを試した AND の局面、絞る前の受けの数、残った受けの数
 
 #define INF 100000000u
 #define LTT_BITS 16
@@ -381,7 +382,7 @@ int l3_win(Board *b, int attacker, long max_nodes, int max_ms, L3Result *res) {
     L.aborted = 0;
     // まず普通の VCT を時間の半分まで (長い VCT は λ3 の中の短い確認では見えない)
     DfpnResult dr;
-    if (dfpn_vct(b, attacker, max_nodes, max_ms > 0 ? max_ms / 2 : 0, &dr)) {
+    if (g_l3_root_pct > 0 && dfpn_vct(b, attacker, max_nodes, max_ms > 0 ? max_ms * g_l3_root_pct / 100 : 0, &dr)) {
         if (res) { res->win = 1; res->move = dr.move; res->nodes = 0; res->vct_calls = 1; res->aborted = 0; }
         return 1;
     }
