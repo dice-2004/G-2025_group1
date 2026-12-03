@@ -430,6 +430,7 @@ static struct {
     int dgate_own;      // 優勢 (点が dgate_own 以上) でルートの自分の VCT が打ち切りなら、同じく早めに止めて df-pn を続きから調べる (0 = 使わない)
     int dgate_depth;    // その打ち切りは深さ dgate_depth 以上の反復を終えてから
     int dgate, dgate_soft;   // 劣勢の局面の詰みの確かめ: 点が -dgate 以下なら上限の dgate_soft % で本探索を止め、残りで verify_move (0 = 使わない)
+    int ns, ns_c3, ns_c4, ns_lk, ns_lmin, ns_r4, ns_r3, ns_rpv, ns_rimp, ns_rh, ns_ma, ns_mb, ns_mimp, ns_m4, ns_mpv, ns_fd, ns_fm, ns_vcf, ns_vcfd, ns_rcut, ns_rmax;   // 新しい探索 (ns.inc)。ns = 1 で使う
     int vct_vsvcf;      // 1 = 相手に VCF (パスしたら) があってもルートで自分の VCT (df-pn・ts) を調べる。受けを兼ねた三・四で勝てる局面を拾う
 } sp = {
     .ts_tree = 0, .ts_tree_tt = 1, .ts_tree_side = 0, .ts_tree_fail = 1, .ts_tree_pv = 0, .ts_tree_root = 0, .mcp = 0, .mcp_mul = 100, .mcp_tact = 0, .mcp_pv = 0, .fut = 0, .fut_margin = 250, .fut_depth = 99, .razor = 0, .razor_margin = 100, .razor_depth = 2, .ts_tree_depth = 3, .ts_tree_plies = 6, .ts_tree_eval = 300, .ts_pct = 20, .tpv = 0, .tpv_lazy = 1, .tp = 0, .tp_min_depth = 1, .tpo = 0, .tpo_depth = 3, .tpo_own = 1 << 20, .tpo_opp = 1 << 19, .dfver_ts = 0, .rz = 0, .rz_depth = 3, .rz_after = 2, .rz_len = 6, .rz_rad = 1, .rz_lines = 1, .rz_red = 2,
@@ -443,6 +444,8 @@ static struct {
     .qfit = 0, .qfit_depth = 3, .qkeep = 0, .qkeep_min = 0, .qpot = 0, .qpot_depth = 3, .qpot_w = 1000, .qpot_tact = 99, .probcut = 0, .pc_depth = 5, .pc_margin = 300, .pc_red = 3, .pc_moves = 3, .def_scale = 52, .lmr_tact = 0, .ttfirst = 1, .tfut = 0, .tfut_margin = 600,
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
     .smp_pick = 1, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
+    .ns = 0, .ns_c3 = 4, .ns_c4 = 4, .ns_lk = 120, .ns_lmin = 2, .ns_r4 = 4, .ns_r3 = 4, .ns_rpv = 4, .ns_rimp = 2, .ns_rh = 0,
+    .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0,
     .qdepth = 0, .q_min_p4 = P4_BLOCK4_PLUS, .soft_pct = 60, .vct_pct = 20,
     .vct_depth = 10, .def_restrict = 1, .lmp_mul = 100, .lmr_moves = 3,
     .cand_min = 0, .ext_three = 1, .vctdef_pct = 0, .unstable_pct = 100,
@@ -526,6 +529,27 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "duel_margin")) sp.duel_margin = (int)v;
     else if (!strcmp(name, "duel_pred")) sp.duel_pred = (int)v;
     else if (!strcmp(name, "vct_vsvcf")) sp.vct_vsvcf = (int)v;
+    else if (!strcmp(name, "ns")) sp.ns = (int)v;
+    else if (!strcmp(name, "ns_c3")) sp.ns_c3 = (int)v;
+    else if (!strcmp(name, "ns_c4")) sp.ns_c4 = (int)v;
+    else if (!strcmp(name, "ns_lk")) sp.ns_lk = (int)v;
+    else if (!strcmp(name, "ns_lmin")) sp.ns_lmin = (int)v;
+    else if (!strcmp(name, "ns_r4")) sp.ns_r4 = (int)v;
+    else if (!strcmp(name, "ns_r3")) sp.ns_r3 = (int)v;
+    else if (!strcmp(name, "ns_rpv")) sp.ns_rpv = (int)v;
+    else if (!strcmp(name, "ns_rimp")) sp.ns_rimp = (int)v;
+    else if (!strcmp(name, "ns_rh")) sp.ns_rh = (int)v;
+    else if (!strcmp(name, "ns_ma")) sp.ns_ma = (int)v;
+    else if (!strcmp(name, "ns_mb")) sp.ns_mb = (int)v;
+    else if (!strcmp(name, "ns_mimp")) sp.ns_mimp = (int)v;
+    else if (!strcmp(name, "ns_m4")) sp.ns_m4 = (int)v;
+    else if (!strcmp(name, "ns_mpv")) sp.ns_mpv = (int)v;
+    else if (!strcmp(name, "ns_fd")) sp.ns_fd = (int)v;
+    else if (!strcmp(name, "ns_fm")) sp.ns_fm = (int)v;
+    else if (!strcmp(name, "ns_vcf")) sp.ns_vcf = (int)v;
+    else if (!strcmp(name, "ns_vcfd")) sp.ns_vcfd = (int)v;
+    else if (!strcmp(name, "ns_rcut")) sp.ns_rcut = (int)v;
+    else if (!strcmp(name, "ns_rmax")) sp.ns_rmax = (int)v;
     else if (!strcmp(name, "dgate")) sp.dgate = (int)v;
     else if (!strcmp(name, "dgate_soft")) sp.dgate_soft = (int)v;
     else if (!strcmp(name, "dgate_own")) sp.dgate_own = (int)v;
@@ -1658,6 +1682,8 @@ moves_loop:
     return best;
 }
 
+#include "ns.inc"
+
 // ---------------------------------------------------------------- ルート
 
 typedef struct {
@@ -1730,7 +1756,14 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
                 int p = root[i].pos;
                 board_move(b, p);
                 int v;
-                if (searched == 0) {
+                if (sp.ns) {
+                    // 新しい探索 (ns.inc): 深さは NSU 単位
+                    if (searched == 0) v = -ns_pvs(c, -beta, -alpha, (depth - 1) * NSU, 1, 1, 0);
+                    else {
+                        v = -ns_pvs(c, -alpha - 1, -alpha, (depth - 1) * NSU, 1, 0, 1);
+                        if (v > alpha && v < beta && !c->stop) v = -ns_pvs(c, -beta, -alpha, (depth - 1) * NSU, 1, 1, 0);
+                    }
+                } else if (searched == 0) {
                     v = -pvs(c, -beta, -alpha, depth - 1, 1, 1);
                 } else {
                     v = -pvs(c, -alpha - 1, -alpha, depth - 1, 1, 0);

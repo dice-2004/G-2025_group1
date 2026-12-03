@@ -6,7 +6,7 @@ CFLAGS ?= -O3 -flto -std=c11 -Wall -Wextra -D_POSIX_C_SOURCE=200809L -pthread
 BUILD = build
 
 CORE = $(filter-out src/gomocup.c src/class_entry.c,$(wildcard src/*.c))
-HDRS = $(wildcard src/*.h)
+HDRS = $(wildcard src/*.h src/*.inc)
 
 all: $(BUILD)/pbrain-g2 $(BUILD)/g2-test $(BUILD)/g2-tss $(BUILD)/g2-book
 
