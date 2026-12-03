@@ -431,7 +431,7 @@ static struct {
     int dgate_own;      // 優勢 (点が dgate_own 以上) でルートの自分の VCT が打ち切りなら、同じく早めに止めて df-pn を続きから調べる (0 = 使わない)
     int dgate_depth;    // その打ち切りは深さ dgate_depth 以上の反復を終えてから
     int dgate, dgate_soft;   // 劣勢の局面の詰みの確かめ: 点が -dgate 以下なら上限の dgate_soft % で本探索を止め、残りで verify_move (0 = 使わない)
-    int ns, ns_c3, ns_c4, ns_lk, ns_lmin, ns_r4, ns_r3, ns_rpv, ns_rimp, ns_rh, ns_ma, ns_mb, ns_mimp, ns_m4, ns_mpv, ns_fd, ns_fm, ns_vcf, ns_vcfd, ns_rcut, ns_rmax, ns_rfloor, ns_rca, ns_rneg, b4f3, b4f3_depth, b4f3_rad, ns_vgate;   // b4f3: 案 AF (相手の四三の点への受けに絞る)   // 新しい探索 (ns.inc)。ns = 1 で使う
+    int ns, ns_c3, ns_c4, ns_lk, ns_lmin, ns_r4, ns_r3, ns_rpv, ns_rimp, ns_rh, ns_ma, ns_mb, ns_mimp, ns_m4, ns_mpv, ns_fd, ns_fm, ns_vcf, ns_vcfd, ns_rcut, ns_rmax, ns_rfloor, ns_rca, ns_rneg, b4f3, b4f3_depth, b4f3_rad, ns_vgate, ns_qd, qs4;   // b4f3: 案 AF (相手の四三の点への受けに絞る)   // 新しい探索 (ns.inc)。ns = 1 で使う
     int vct_vsvcf;      // 1 = 相手に VCF (パスしたら) があってもルートで自分の VCT (df-pn・ts) を調べる。受けを兼ねた三・四で勝てる局面を拾う
 } sp = {
     .ts_tree = 0, .ts_tree_tt = 1, .ts_tree_side = 0, .ts_tree_fail = 1, .ts_tree_pv = 0, .ts_tree_root = 0, .mcp = 0, .mcp_mul = 100, .mcp_tact = 0, .mcp_pv = 0, .fut = 0, .fut_margin = 250, .fut_depth = 99, .razor = 0, .razor_margin = 100, .razor_depth = 2, .ts_tree_depth = 3, .ts_tree_plies = 6, .ts_tree_eval = 300, .ts_pct = 20, .tpv = 0, .tpv_lazy = 1, .tp = 0, .tp_min_depth = 1, .tpo = 0, .tpo_depth = 3, .tpo_own = 1 << 20, .tpo_opp = 1 << 19, .dfver_ts = 0, .rz = 0, .rz_depth = 3, .rz_after = 2, .rz_len = 6, .rz_rad = 1, .rz_lines = 1, .rz_red = 2,
@@ -446,7 +446,7 @@ static struct {
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
     .smp_pick = 1, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
     .ns = 0, .ns_c3 = 4, .ns_c4 = 4, .ns_lk = 120, .ns_lmin = 2, .ns_r4 = 4, .ns_r3 = 4, .ns_rpv = 4, .ns_rimp = 2, .ns_rh = 0,
-    .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0,
+    .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0, .ns_qd = 0, .qs4 = 0,
     .qdepth = 0, .q_min_p4 = P4_BLOCK4_PLUS, .soft_pct = 60, .vct_pct = 20,
     .vct_depth = 10, .def_restrict = 1, .lmp_mul = 100, .lmr_moves = 3,
     .cand_min = 0, .ext_three = 1, .vctdef_pct = 0, .unstable_pct = 100,
@@ -558,6 +558,8 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "b4f3_depth")) sp.b4f3_depth = (int)v;
     else if (!strcmp(name, "b4f3_rad")) sp.b4f3_rad = (int)v;
     else if (!strcmp(name, "ns_vgate")) sp.ns_vgate = (int)v;
+    else if (!strcmp(name, "ns_qd")) sp.ns_qd = (int)v;
+    else if (!strcmp(name, "qs4")) sp.qs4 = (int)v;
     else if (!strcmp(name, "dgate")) sp.dgate = (int)v;
     else if (!strcmp(name, "dgate_soft")) sp.dgate_soft = (int)v;
     else if (!strcmp(name, "dgate_own")) sp.dgate_own = (int)v;
@@ -1158,6 +1160,8 @@ static inline int leaf_call(Ctx *c, int alpha, int beta, int ply, int ev) {
 }
 
 extern long ord_stat[6];
+static int ns_qs(Ctx *c, int alpha, int beta, int ply, int qd);
+static inline int ns_leaf_novcf(const int16_t *p4);
 static int pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv) {
     Board *b = c->b;
     // tpv == 2: 葉ではなく残り深さ 1 の局面で 1 回だけ VCF の旗 (tp.c) を調べ、補正の分だけ窓をずらして読み、値に足す
@@ -1234,6 +1238,10 @@ static int pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv) {
             leaf_stat[0]++;
             if (b->p4cnt[me][P4_BLOCK4] + b->p4cnt[me][P4_BLOCK4_PLUS] + b->p4cnt[me][P4_BLOCK4_FLEX3] == 0) leaf_stat[1]++;
         }
+        // 四の静止探索 (案 AG、ns.inc の ns_qs)
+        if (sp.qs4 && depth <= -sp.qdepth && b->p4cnt[me][P4_BLOCK4] + b->p4cnt[me][P4_BLOCK4_PLUS] + b->p4cnt[me][P4_BLOCK4_FLEX3] > 0 &&
+            !ns_leaf_novcf(b->p4cnt[me]))
+            return ns_qs(c, alpha, beta, ply, sp.qs4);
         if (depth <= -sp.qdepth) return sp.tpv == 1 ? tp_leaf_eval(b, evaluate(b), alpha, beta) : leaf_eval(b);
         if (!op_threat) {
             stand = sp.tpv == 1 ? tp_leaf_eval(b, evaluate(b), alpha, beta) : leaf_eval(b);
@@ -1568,7 +1576,7 @@ moves_loop:
             // 子に五・五の点・達四がある (葉にならない) ときは普通に読む
             BoardSums ls;
             board_probe_sums(b, q, me, &ls);
-            if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4] &&
+            if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4] && (!sp.qs4 || ns_leaf_novcf(ls.p4cnt[op])) &&
                 b->nmoves + 1 < b->size * b->size && ply + 1 < MAX_PLY - 2) {
                 int ev = evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
                 if (searched == 0) v = -leaf_call(c, -beta, -alpha, ply + 1, ev);

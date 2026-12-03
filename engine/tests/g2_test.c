@@ -588,6 +588,9 @@ static int timed(Rule rule, int ms, int threads) {
             extern long ns_vstat[2][4][2];
             for (int f = 0; f < 2; f++) for (int k = 1; k < 4; k++) fprintf(stderr, "vstat f43=%d n4=%d calls %ld wins %ld\n", f, k, ns_vstat[f][k][0], ns_vstat[f][k][1]);
             memset(ns_vstat, 0, sizeof ns_vstat);
+            extern long qs_stat[4];
+            fprintf(stderr, "qs leaf %ld nodes %ld wins %ld\n", qs_stat[0], qs_stat[1], qs_stat[2]);
+            memset(qs_stat, 0, sizeof qs_stat);
         }
         if (getenv("G2_ORDSTAT")) {
             extern long ord_stat[6];
