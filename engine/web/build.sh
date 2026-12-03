@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 ZIG=${ZIG:-zig}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-cp src/*.c src/*.h "$TMP"/
+cp src/*.c src/*.h src/*.inc "$TMP"/
 sed -i 's/1L << 40/0x7fffffffL/g' "$TMP"/*.c
 mkdir -p "$TMP/web" && cp web/g2_wasm.c "$TMP/web/"
 sed -i 's#"\.\./src/#"../#' "$TMP/web/g2_wasm.c"
