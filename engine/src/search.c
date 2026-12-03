@@ -431,7 +431,7 @@ static struct {
     int dgate_own;      // 優勢 (点が dgate_own 以上) でルートの自分の VCT が打ち切りなら、同じく早めに止めて df-pn を続きから調べる (0 = 使わない)
     int dgate_depth;    // その打ち切りは深さ dgate_depth 以上の反復を終えてから
     int dgate, dgate_soft;   // 劣勢の局面の詰みの確かめ: 点が -dgate 以下なら上限の dgate_soft % で本探索を止め、残りで verify_move (0 = 使わない)
-    int ns, ns_c3, ns_c4, ns_lk, ns_lmin, ns_r4, ns_r3, ns_rpv, ns_rimp, ns_rh, ns_ma, ns_mb, ns_mimp, ns_m4, ns_mpv, ns_fd, ns_fm, ns_vcf, ns_vcfd, ns_rcut, ns_rmax, ns_rfloor, ns_rca, ns_rneg, b4f3, b4f3_depth, b4f3_rad, ns_vgate, ns_qd, qs4;   // b4f3: 案 AF (相手の四三の点への受けに絞る)   // 新しい探索 (ns.inc)。ns = 1 で使う
+    int ns, ns_c3, ns_c4, ns_lk, ns_lmin, ns_r4, ns_r3, ns_rpv, ns_rimp, ns_rh, ns_ma, ns_mb, ns_mimp, ns_m4, ns_mpv, ns_fd, ns_fm, ns_vcf, ns_vcfd, ns_rcut, ns_rmax, ns_rfloor, ns_rca, ns_rneg, b4f3, b4f3_depth, b4f3_rad, ns_vgate, ns_qd, qs4, ns_ql, ns_qlfull, ns_mt, ns_mtk, ns_root;   // b4f3: 案 AF (相手の四三の点への受けに絞る)   // 新しい探索 (ns.inc)。ns = 1 で使う
     int vct_vsvcf;      // 1 = 相手に VCF (パスしたら) があってもルートで自分の VCT (df-pn・ts) を調べる。受けを兼ねた三・四で勝てる局面を拾う
 } sp = {
     .ts_tree = 0, .ts_tree_tt = 1, .ts_tree_side = 0, .ts_tree_fail = 1, .ts_tree_pv = 0, .ts_tree_root = 0, .mcp = 0, .mcp_mul = 100, .mcp_tact = 0, .mcp_pv = 0, .fut = 0, .fut_margin = 250, .fut_depth = 99, .razor = 0, .razor_margin = 100, .razor_depth = 2, .ts_tree_depth = 3, .ts_tree_plies = 6, .ts_tree_eval = 300, .ts_pct = 20, .tpv = 0, .tpv_lazy = 1, .tp = 0, .tp_min_depth = 1, .tpo = 0, .tpo_depth = 3, .tpo_own = 1 << 20, .tpo_opp = 1 << 19, .dfver_ts = 0, .rz = 0, .rz_depth = 3, .rz_after = 2, .rz_len = 6, .rz_rad = 1, .rz_lines = 1, .rz_red = 2,
@@ -446,7 +446,7 @@ static struct {
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
     .smp_pick = 1, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
     .ns = 0, .ns_c3 = 4, .ns_c4 = 4, .ns_lk = 120, .ns_lmin = 2, .ns_r4 = 4, .ns_r3 = 4, .ns_rpv = 4, .ns_rimp = 2, .ns_rh = 0,
-    .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0, .ns_qd = 0, .qs4 = 0,
+    .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0, .ns_qd = 0, .qs4 = 0, .ns_ql = 0, .ns_qlfull = 1, .ns_mt = 0, .ns_mtk = 100, .ns_root = 0,
     .qdepth = 0, .q_min_p4 = P4_BLOCK4_PLUS, .soft_pct = 60, .vct_pct = 20,
     .vct_depth = 10, .def_restrict = 1, .lmp_mul = 100, .lmr_moves = 3,
     .cand_min = 0, .ext_three = 1, .vctdef_pct = 0, .unstable_pct = 100,
@@ -559,6 +559,11 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "b4f3_rad")) sp.b4f3_rad = (int)v;
     else if (!strcmp(name, "ns_vgate")) sp.ns_vgate = (int)v;
     else if (!strcmp(name, "ns_qd")) sp.ns_qd = (int)v;
+    else if (!strcmp(name, "ns_ql")) sp.ns_ql = (int)v;
+    else if (!strcmp(name, "ns_qlfull")) sp.ns_qlfull = (int)v;
+    else if (!strcmp(name, "ns_mt")) sp.ns_mt = (int)v;
+    else if (!strcmp(name, "ns_mtk")) sp.ns_mtk = (int)v;
+    else if (!strcmp(name, "ns_root")) sp.ns_root = (int)v;
     else if (!strcmp(name, "qs4")) sp.qs4 = (int)v;
     else if (!strcmp(name, "dgate")) sp.dgate = (int)v;
     else if (!strcmp(name, "dgate_soft")) sp.dgate_soft = (int)v;
@@ -1865,13 +1870,23 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
             best = -SCORE_INF, bestmove = -1, searched = 0, bestpvlen = 0;
             for (int i = 0; i < nr; i++) {
                 int p = root[i].pos;
+                int p4own = b->pat4[board_side(b)][p];
                 board_move(b, p);
                 int v;
                 if (sp.ns) {
                     // 新しい探索 (ns.inc): 深さは NSU 単位
                     if (searched == 0) v = -ns_pvs(c, -beta, -alpha, (depth - 1) * NSU, 1, 1, 0);
                     else {
-                        v = -ns_pvs(c, -alpha - 1, -alpha, (depth - 1) * NSU, 1, 0, 1);
+                        // 案 AH-3: 根の 3 手目以降も手ごとに削る (ns_root % の強さ)。alpha を超えたら削らずに読み直す
+                        int rr = 0;
+                        if (sp.ns_root && searched >= 2 && depth >= 3) {
+                            if (ns_lmr_k != sp.ns_lk) ns_lmr_init();
+                            rr = ns_lmr[depth < 63 ? depth : 63][searched < 63 ? searched : 63] * sp.ns_root / 100;
+                            if (p4own >= P4_BLOCK4) rr = 0;   // 四は削らない
+                            if (rr > (depth - 2) * NSU) rr = (depth - 2) * NSU;
+                        }
+                        v = rr ? -ns_pvs(c, -alpha - 1, -alpha, (depth - 1) * NSU - rr, 1, 0, 1) : alpha + 1;
+                        if (v > alpha && !c->stop) v = -ns_pvs(c, -alpha - 1, -alpha, (depth - 1) * NSU, 1, 0, 1);
                         if (v > alpha && v < beta && !c->stop) v = -ns_pvs(c, -beta, -alpha, (depth - 1) * NSU, 1, 1, 0);
                     }
                 } else if (searched == 0) {

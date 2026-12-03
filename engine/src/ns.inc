@@ -91,6 +91,76 @@ static int ns_qs(Ctx *c, int alpha, int beta, int ply, int qd) {
     return best;
 }
 
+// 案 AH (THINKING_LOG 11.10): 近くの四だけの静止探索。表なし Rapfi の葉は「評価で止まる」か「手番側の四」だけを読み、
+// その四を直前の自分の手の近く (5x5 と、その手を通る 4 本の線の ±4) に限る。最初の qlfull 手 (自分の手の数) は四三でないただの四も読み、
+// それより先は四三か、直前の自分の手も四だったときだけ続ける。G2 の ns_qs (盤全体の四) より呼び出しが軽い
+long ql_stat[4];   // 0 = 呼んだ、1 = 節点、2 = 勝ち
+static int ns_ql(Ctx *c, int alpha, int beta, int ply, int qd, int own, int chain) {
+    Board *b = c->b;
+    int me = board_side(b), op = opp_color(me);
+    c->nodes++;
+    ql_stat[1]++;
+    check_time(c);
+    if (c->stop) return 0;
+    if (ply > c->seldepth) c->seldepth = ply;
+    if (b->p4cnt[me][P4_FIVE]) return SCORE_WIN - ply;
+    if (b->nmoves >= b->size * b->size) return 0;
+    if (ply >= MAX_PLY - 2) return evaluate(b);
+    if (alpha < -(SCORE_WIN - ply)) alpha = -(SCORE_WIN - ply);
+    if (beta > SCORE_WIN - ply) beta = SCORE_WIN - ply;
+    if (alpha >= beta) return alpha;
+    int opfive = b->p4cnt[op][P4_FIVE];
+    if (opfive) {
+        if (opfive >= 2) return -(SCORE_WIN - ply - 1);
+        int q = find_unique_cell(b, op, P4_FIVE);
+        if (!legal(b, me, q)) return -(SCORE_WIN - ply - 1);
+        board_move(b, q);
+        int v = -ns_ql(c, -beta, -alpha, ply + 1, qd, own, chain);
+        board_undo(b);
+        return v;
+    }
+    if (has_flex4(b, me)) return SCORE_WIN - ply - 2;
+    int stand = evaluate(b);
+    if (stand >= beta || qd <= 0 || b->nmoves < 2) return stand;
+    const int16_t *m4 = b->p4cnt[me];
+    int plain = own < sp.ns_qlfull || chain;
+    if (m4[P4_BLOCK4_FLEX3] == 0 && (!plain || m4[P4_BLOCK4] + m4[P4_BLOCK4_PLUS] == 0)) return stand;
+    if (alpha < stand) alpha = stand;
+    int best = stand, last = b->moves[b->nmoves - 2];
+    int lx = pos_x(last), ly = pos_y(last), n = 0;
+    int cand[64];
+    for (int dy = -4; dy <= 4; dy++)
+        for (int dx = -4; dx <= 4; dx++) {
+            int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+            if (!(ax <= 2 && ay <= 2) && !(dx == 0 || dy == 0 || ax == ay)) continue;
+            int x = lx + dx, y = ly + dy;
+            if (x < 0 || y < 0 || x >= b->size || y >= b->size) continue;
+            int q = to_pos(x, y);
+            if (b->cell[q] != EMPTY) continue;
+            int a = b->pat4[me][q];
+            if (a == P4_BLOCK4_FLEX3) cand[n++] = q;
+            else if (plain && (a == P4_BLOCK4 || a == P4_BLOCK4_PLUS)) cand[n++] = q | 1 << 16;
+        }
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = 0; k < n; k++) {
+            if ((cand[k] >> 16) != pass) continue;
+            int q = cand[k] & 0xFFFF;
+            if (restricted(b, me) && board_is_forbidden(b, q)) continue;
+            board_move(b, q);
+            int v = -ns_ql(c, -beta, -alpha, ply + 1, qd - 1, own + 1, 1);
+            board_undo(b);
+            if (c->stop) return 0;
+            if (v > best) {
+                best = v;
+                if (v > alpha) {
+                    alpha = v;
+                    if (v >= beta) return best;
+                }
+            }
+        }
+    return best;
+}
+
 // 子が葉のとき、葉の VCF を呼ばない形か (ns_pvs の葉と同じ条件)
 static inline int ns_leaf_novcf(const int16_t *p4) {
     int n4 = p4[P4_BLOCK4] + p4[P4_BLOCK4_PLUS] + p4[P4_BLOCK4_FLEX3];
@@ -145,6 +215,12 @@ static int ns_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
     // 葉: 手番側に四の材料があれば短い VCF、なければ評価
     if (depth <= 0) {
+        if (sp.ns_ql) {
+            ql_stat[0]++;
+            int v = ns_ql(c, alpha, beta, ply, sp.ns_ql, 0, 0);
+            if (v > SCORE_WIN_MIN) ql_stat[2]++;
+            return v;
+        }
         if (sp.ns_qd) {
             int n4 = b->p4cnt[me][P4_BLOCK4] + b->p4cnt[me][P4_BLOCK4_PLUS] + b->p4cnt[me][P4_BLOCK4_FLEX3];
             if (n4 && !ns_leaf_novcf(b->p4cnt[me])) {
@@ -215,9 +291,10 @@ static int ns_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
     // 手の数の枝刈りの手数 (非 PV。評価が良くなっていなければ半分)
     int mcp_lim = 1 << 30;
-    if (sp.ns_mb && !op_threat && (sp.ns_mpv || !is_pv)) {
+    if (sp.ns_mb && (!op_threat || sp.ns_mt) && (sp.ns_mpv || !is_pv)) {
         mcp_lim = sp.ns_ma + sp.ns_mb * depth * depth / (NSU * NSU * 10);
         if (!improving) mcp_lim = mcp_lim * sp.ns_mimp / 100;
+        if (op_threat) mcp_lim = mcp_lim * sp.ns_mtk / 100;   // 案 AH: 活三への受けの節点にも手数の枝刈り
         if (mcp_lim < 1) mcp_lim = 1;
     }
     if (ns_lmr_k != sp.ns_lk) ns_lmr_init();
@@ -290,6 +367,7 @@ ns_moves:
             board_probe_sums(b, q, me, &ls);
             if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4] &&
                 (!(sp.ns_vcf || sp.ns_qd) || ns_leaf_novcf(ls.p4cnt[op])) &&
+                (!sp.ns_ql || ls.p4cnt[op][P4_BLOCK4] + ls.p4cnt[op][P4_BLOCK4_PLUS] + ls.p4cnt[op][P4_BLOCK4_FLEX3] == 0) &&
                 b->nmoves + 1 < b->size * b->size && ply + 1 < MAX_PLY - 2) {
                 int ev = evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
                 if (searched == 0) v = -leaf_call(c, -beta, -alpha, ply + 1, ev);
