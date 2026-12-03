@@ -25,7 +25,11 @@ Rapfi の置き場所は環境変数 `RAPFI_DIR` で変えられます (既定�
 | `engine.py` | Gomocup エンジンのサブプロセスラッパー |
 | `pbrain_adapter.c` | `calcPutPos` 形式の AI を Gomocup エンジンにするアダプタ |
 | `bots/simple_bot.py` | 参照用の弱いボット (random / greedy) |
-| `engines.json` | エンジン名とコマンドの登録表 |
+| `engines.json` | エンジン名とコマンドの登録表 (このマシンだけの登録は `engines.local.json`、git 管理外) |
+| `tree_stat.py` | 木の形の比べ。局面集を G2 (`make -C engine tstat` の `pbrain-g2-tstat`) と表なし Rapfi (`rapfi_tstat.patch`) に読ませ、手数ごとの節点の種類・読んだ手の数・cut・手の種類ごとのノードを集計 (`run` / `report`) |
+| `oracle_eval.py` | 局面と手の組を Rapfi 古典の固定ノードで読み、手の値を付ける (長い VCT は見落とすので詰みの判定は G2 の読みと組にする) |
+| `hybrid.py` | 手数で 2 つのエンジンを切り替える Gomocup エンジン (どの段階で差が出るかの測定用) |
+| `rapfi_g2swap.patch` / `rapfi_ablation.patch` / `rapfi_tstat.patch` | 測定用のローカルの Rapfi の改造 (表なし Rapfi・部品の切り分け・木の形の集計)。engine/ には入れない |
 
 ## 使い方
 
