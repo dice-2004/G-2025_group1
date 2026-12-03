@@ -25,6 +25,10 @@
 static Rule parse_rule(const char *s) {
     if (!s) return rule_from_gomocup(4);
     if (!strncmp(s, "class", 5)) return rule_from_class_check(atoi(s + 5));
+    // 名前でも受ける (以前は atoi("renju") = 0 で自由ルールになっていた)
+    if (!strcmp(s, "renju")) return rule_from_gomocup(4);
+    if (!strcmp(s, "freestyle")) return rule_from_gomocup(0);
+    if (!strcmp(s, "standard")) return rule_from_gomocup(1);
     return rule_from_gomocup(atoi(s));
 }
 
