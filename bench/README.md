@@ -29,6 +29,7 @@ Rapfi の置き場所は環境変数 `RAPFI_DIR` で変えられます (既定�
 | `tree_stat.py` | 木の形の比べ。局面集を G2 (`make -C engine tstat` の `pbrain-g2-tstat`) と表なし Rapfi (`rapfi_tstat.patch`) に読ませ、手数ごとの節点の種類・読んだ手の数・cut・手の種類ごとのノードを集計 (`run` / `report`) |
 | `oracle_eval.py` | 局面と手の組を Rapfi 古典の固定ノードで読み、手の値を付ける (長い VCT は見落とすので詰みの判定は G2 の読みと組にする) |
 | `hybrid.py` | 手数で 2 つのエンジンを切り替える Gomocup エンジン (どの段階で差が出るかの測定用) |
+| `spsa.py` | 評価の重み (`spsa_eval.json` の 35 個) を相手との対局の勝ち負けで合わせる SPSA。状態は `--state` の JSON に書き、続きから回せる。合わせる持ち時間と判断する持ち時間をそろえること (THINKING_LOG 11.11) |
 | `rapfi_g2swap.patch` / `rapfi_ablation.patch` / `rapfi_tstat.patch` | 測定用のローカルの Rapfi の改造 (表なし Rapfi・部品の切り分け・木の形の集計)。engine/ には入れない |
 
 ## 使い方
@@ -99,3 +100,7 @@ python3 bench/match.py "cmd:engine/build/pbrain-g2+p_x=1@名前" rapfi-n300k --r
 - 時間切れは `tc × --time-factor + --time-margin` 秒を超えたら負け
 - `pbrain-legacy` は対局ごとに一時ディレクトリで動くので、学習による
   `opening_book.csv` / `learning_data.dat` の書き換えはリポジトリに影響しない (`LEARNING_MODE=PRODUCTION`)
+
+## Rapfi NNUE を相手にする
+- `git clone --depth 1 https://github.com/dhbloo/rapfi-networks` し、`mix9svq/*`・`classical/*`・`config-example/config.toml` を `pbrain-rapfi` と同じディレクトリに置く (起動時に `Evaluator set to mix9svq` と出る)。
+- `bench/engines.local.json` (git に入れない) に `rapfi-nnue` (持ち時間) や `rapfi-nnue-n50k` (`max_node`) として登録する。NNUE の評価・手は対戦相手としてだけ使う (学習のラベル・開局ブックに使わない)。
