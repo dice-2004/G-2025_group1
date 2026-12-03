@@ -34,7 +34,13 @@ REPO = os.path.dirname(HERE)
 def load_registry():
     path = os.path.join(HERE, "engines.json")
     with open(path) as f:
-        return json.load(f)
+        reg = json.load(f)
+    # このマシンだけの登録 (診断用のローカル改造エンジン等。git に入れない)
+    local = os.path.join(HERE, "engines.local.json")
+    if os.path.exists(local):
+        with open(local) as f:
+            reg.update(json.load(f))
+    return reg
 
 
 def resolve_engine(spec, registry):
