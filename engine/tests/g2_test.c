@@ -581,6 +581,11 @@ static int timed(Rule rule, int ms, int threads) {
             fprintf(stderr, "\n");
             memset(tstree_stat, 0, sizeof tstree_stat);
         }
+        if (getenv("G2_ORDSTAT")) {
+            extern long ord_stat[6];
+            fprintf(stderr, "ord cut %ld first %ld top3 %ld avgidx %.2f allnodes %ld\n", ord_stat[0], ord_stat[1], ord_stat[2], ord_stat[0] ? (double)ord_stat[3] / ord_stat[0] : 0, ord_stat[4]);
+            memset(ord_stat, 0, sizeof ord_stat);
+        }
         fflush(stdout);
     }
     return 0;

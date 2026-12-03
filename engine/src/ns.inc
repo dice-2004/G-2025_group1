@@ -25,7 +25,8 @@ static void ns_lmr_init(void) {
     ns_lmr_k = sp.ns_lk;
 }
 
-long ns_stat[8];   // 0 = 葉の VCF の呼び出し、1 = その勝ち、2 = futility、3 = 手の数の枝刈り、4 = 削った手、5 = 読み直し
+long ns_stat[8];
+long ord_stat[6];   // 並べ方の質 (深さ 2 以上の非 PV): 0 = cut した節点、1 = 1 手目で cut、2 = 3 手目までで cut、3 = cut した手の順位の和、4 = cut しなかった節点   // 0 = 葉の VCF の呼び出し、1 = その勝ち、2 = futility、3 = 手の数の枝刈り、4 = 削った手、5 = 読み直し
 
 static int ns_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, int cut) {
     Board *b = c->b;
@@ -50,6 +51,7 @@ static int ns_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (opfive >= 2) return -(SCORE_WIN - ply - 1);
         int q = find_unique_cell(b, op, P4_FIVE);
         if (!legal(b, me, q)) return -(SCORE_WIN - ply - 1);
+        if (ply < MAX_PLY) c->natt[ply] = 0;
         board_move(b, q);
         int v = -ns_pvs(c, -beta, -alpha, depth, ply + 1, is_pv, !cut && !is_pv);
         board_undo(b);
@@ -152,6 +154,7 @@ ns_moves:
             tact = list[i].tactical || op_threat;
         }
         if (restricted(b, me) && board_is_forbidden(b, q)) continue;
+        if (ply < MAX_PLY) c->natt[ply] = a4 >= P4_FLEX3;
         // 手の深さの消費
         int cost = NSU;
         if (ext_ok) {
@@ -169,11 +172,14 @@ ns_moves:
             if (is_pv) r -= sp.ns_rpv;
             if (!improving) r += sp.ns_rimp;
             if (cut) r += sp.ns_rcut;
+            // 続けての攻め: 2 手前の自分の手が三・四で、この手も三・四なら削りを減らす
+            if (sp.ns_rca && ply >= 2 && c->natt[ply - 2] && (three || four)) r -= sp.ns_rca;
             if (sp.ns_rh) r -= c->history[me][q] / sp.ns_rh;
-            if (r < 0) r = 0;
+            if (r < -sp.ns_rneg) r = -sp.ns_rneg;
             if (sp.ns_rmax && r > sp.ns_rmax) r = sp.ns_rmax;
-            if (r > nd) r = nd > 0 ? nd : 0;
-            if (r) ns_stat[4]++;
+            // 削った読みの深さの下限 ns_rfloor (削りで静的な評価だけにしない)
+            if (r > nd - sp.ns_rfloor) r = nd - sp.ns_rfloor > 0 ? nd - sp.ns_rfloor : 0;
+            if (r > 0) ns_stat[4]++;
         }
         if (nd - r <= 0 && leaf_ok && !four) {
             // 子が葉なら盤を変えずに評価 (子の葉の VCF が要る形のときは普通に読む)
@@ -187,7 +193,7 @@ ns_moves:
                 else {
                     v = -leaf_call(c, -alpha - 1, -alpha, ply + 1, ev);
                     if (c->stop) return 0;
-                    if (v > alpha && r && nd > 0) {
+                    if (v > alpha && r > 0 && nd > 0) {
                         // 削った読み (葉) が alpha を超えた: 削らずに読み直す
                         ns_stat[5]++;
                         board_move(b, q);
@@ -205,7 +211,7 @@ ns_moves:
             v = -ns_pvs(c, -beta, -alpha, nd, ply + 1, is_pv, !cut && !is_pv);
         } else {
             v = -ns_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
-            if (v > alpha && r && !c->stop) { ns_stat[5]++; v = -ns_pvs(c, -alpha - 1, -alpha, nd, ply + 1, 0, !cut); }
+            if (v > alpha && r > 0 && !c->stop) { ns_stat[5]++; v = -ns_pvs(c, -alpha - 1, -alpha, nd, ply + 1, 0, !cut); }
             if (v > alpha && v < beta && !c->stop) v = -ns_pvs(c, -beta, -alpha, nd, ply + 1, 1, 0);
         }
         board_undo(b);
@@ -223,6 +229,7 @@ ns_moves:
                     c->pvlen[ply] = c->pvlen[ply + 1] + 1;
                 }
                 if (v >= beta) {
+                    if (!is_pv && depth >= 2 * NSU) { ord_stat[0]++; ord_stat[1] += searched == 1; ord_stat[2] += searched <= 3; ord_stat[3] += searched; }
                     if (!list[i].tactical && ply < MAX_PLY && c->killer[ply][0] != q) {
                         c->killer[ply][1] = c->killer[ply][0];
                         c->killer[ply][0] = q;
@@ -253,6 +260,7 @@ ns_moves:
             }
         goto ns_moves;
     }
+    if (!is_pv && depth >= 2 * NSU && best < beta) ord_stat[4]++;
     if (searched == 0) {
         if (op_threat) best = -(SCORE_WIN - ply - 3);
         else best = sev;
