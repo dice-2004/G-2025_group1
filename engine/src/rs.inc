@@ -11,6 +11,8 @@
 
 long rs_stat[8];   // 0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
 static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前の相手の手][この手] 応手の履歴
+static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
+static uint8_t rs_nmp[MAX_THREADS][MAX_PLY + 2];      // その手数でパス (null move) をした印
 static float rs_lmr_tab[64][64];
 static int rs_lmr_ok;
 static float rs_ln(float x) {
@@ -117,6 +119,21 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
     }
 
+    // S7: パス (null move)。評価が beta 以上で相手に脅威がなければ、1 手パスして浅く読んでも beta 以上なら切る。
+    // 続けてのパスはしない。自分が四を続けている筋では使わない
+    if (sp.rs_nm && !is_pv && ply > 0 && !op_threat && depth >= sp.rs_nmd * RSU && eval >= beta && beta > -SCORE_WIN_MIN && beta < SCORE_WIN_MIN &&
+        !rs_nmp[c->id][ply - 1] && ply + 1 < MAX_PLY) {
+        int nd0 = depth - RSU - sp.rs_nm - depth / 4;
+        c->natt[ply] = 0;
+        rs_nmp[c->id][ply] = 1;
+        board_pass(b);
+        int v = -rs_pvs(c, -beta, -beta + 1, nd0, ply + 1, 0, !cut);
+        board_pass(b);
+        rs_nmp[c->id][ply] = 0;
+        if (c->stop) return 0;
+        if (v >= beta) { rs_stat[7]++; return v >= SCORE_WIN_MIN ? beta : v; }
+    }
+
     // S6: PV で置換表の手がなければ少し浅く
     if (sp.rs_iir && is_pv && ply > 0 && ttmove < 0 && depth > 2 * RSU) depth -= sp.rs_iir;
     if (depth <= 0) return ns_ql(c, alpha, beta, ply, sp.rs_ql, 0, 0);
@@ -131,6 +148,12 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += cm[list[i].pos] * sp.rs_hist / 4096;
     }
+    int lastown0 = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
+    if (sp.rs_fu && lastown0 >= 0) {
+        const int16_t *fu = rs_fuh[c->id][lastown0];
+        for (int i = 0; i < n; i++)
+            if (list[i].pos != ttmove) list[i].score += fu[list[i].pos] * sp.rs_fu / 4096;
+    }
     if (!rs_lmr_ok) rs_lmr_init();
 
     // S3: 手数の枝刈りの手数
@@ -141,6 +164,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (mcp_lim < 2) mcp_lim = 2;
     }
     int ttpv = is_pv || (tthit && ttflag == TT_EXACT);
+    int vmax = -(1 << 30);   // rs_rpol: 候補の形の点の最大 (削りを点の差で増やす)
+    if (sp.rs_rpol)
+        for (int i = 0; i < n; i++)
+            if (list[i].value > vmax) vmax = list[i].value;
 
     int best = -SCORE_INF, bestmove = -1, alpha0 = alpha, searched = 0;
     int quiet_tried[MAX_MOVES], nq = 0;
@@ -198,11 +225,17 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 続けての攻め: 2 手前の自分の手が三・四で、この手も三・四なら削りを減らす
             if (!op_threat && ply >= 2 && c->natt[ply - 2] && (three || four)) r -= RSU / 2;
             if (sp.rs_rh) r -= c->history[me][q] / sp.rs_rh;
+            if (sp.rs_rpol) {
+                // 形の点が候補の最大より低いほど深く削る (1 手分まで)
+                int extra = (vmax - list[i].value) / sp.rs_rpol;
+                r += extra < RSU ? extra : RSU;
+            }
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
             // 攻めの手 (三・四) と受けの手、相手の活三がある節点の手は削らない (rs_tact: 1 = 全部、2 = 相手の活三の節点だけ)
-            if ((sp.rs_tact == 1 && (three || four || defend)) || (sp.rs_tact && op_threat)) r = 0;
+            // (rs_tact=3: 三・四・受けの手だけ削らない。相手の活三への遠い受けは削る)
+            if ((sp.rs_tact & 1 && (three || four || defend)) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) r = 0;
             if (r > 0) rs_stat[5]++;
         }
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
@@ -261,10 +294,12 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (bonus > 4000) bonus = 4000;
         rs_hist_add(&c->history[me][bestmove], bonus);
         if (sp.rs_hist && prev >= 0) rs_cmh_add(&rs_cmh[c->id][prev][bestmove], bonus);
+        if (sp.rs_fu && lastown >= 0) rs_cmh_add(&rs_fuh[c->id][lastown][bestmove], bonus);
         for (int k = 0; k < nq; k++)
             if (quiet_tried[k] != bestmove) {
                 rs_hist_add(&c->history[me][quiet_tried[k]], -bonus);
                 if (sp.rs_hist && prev >= 0) rs_cmh_add(&rs_cmh[c->id][prev][quiet_tried[k]], -bonus);
+                if (sp.rs_fu && lastown >= 0) rs_cmh_add(&rs_fuh[c->id][lastown][quiet_tried[k]], -bonus);
             }
         if (ply < MAX_PLY && b->pat4[me][bestmove] < P4_FLEX3 && c->killer[ply][0] != bestmove) {
             c->killer[ply][1] = c->killer[ply][0];
