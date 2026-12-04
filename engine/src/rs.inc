@@ -1,4 +1,4 @@
-// 探索の組み直し (THINKING_LOG 14 章、仕様は docs/RS_SPEC.md)。search.c から #include する。`p_rs=1` で有効、既定は無効。
+// 探索の組み直し (THINKING_LOG 14 章、仕様は docs/RS_SPEC.md)。search.c から #include する。2026-12-04 から既定で有効 (`p_rs=0` で前の探索)。
 //
 // 表なし Rapfi (G2 の評価と手の並べ方で動かした Rapfi) が同じノード数で G2 より強いことから、その探索の考え方を
 // 言葉の仕様に書き起こし、G2 の盤・評価・手の生成の上に一から組んだもの。Rapfi のコードと定数は使っていない
