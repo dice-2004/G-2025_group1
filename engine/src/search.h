@@ -45,6 +45,7 @@ void search_ponder_stop(void);
 // 評価の重みを変えたら pattern_init (eval_init) で表を作り直すこと。知らない名前なら 0
 int search_set_param(const char *name, long value);
 int search_soft_pct(void);
+int search_soft_pct_at(int nmoves);
 
 // 手番側から見た静的評価
 int evaluate(const Board *b);
