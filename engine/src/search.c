@@ -391,6 +391,8 @@ static struct {
     int smp_tt, smp_skip;   // 補助スレッド: 置換表に書く (既定 1)、深さを飛ばす (既定 1)
     int smp_pick;       // 1 = 補助スレッドの結果 (勝ちの読み切り・より深い反復) も使う
     int smp_par;        // 1 = 複数スレッドのとき、ルートの詰み探索 (df-pn・ts) の間も補助スレッドに αβ を読ませる
+    // 探索の組み直し (rs.inc、THINKING_LOG 14 章)
+    int rs, rs_ql, rs_c5, rs_lmr, rs_rpv, rs_rcut, rs_r4, rs_r3, rs_rh, rs_mcp, rs_ma, rs_mb, rs_triv, rs_fut, rs_raz, rs_hist, rs_iir, rs_aimp, rs_ttext, rs_root;
     int smp_solver;     // 1 = 複数スレッドのとき、最後のスレッドを詰み専用にする (自分の VCT を長く調べ、主スレッドの最善手の後の相手の VCT を確かめ続ける)
     int solver_own;     // 詰み専用スレッドが自分の VCT に使う時間 (上限時間の %)
     int solver_ms;      // 最善手の確かめの最初の時間 (ms)。確かめられなければ倍にする
@@ -452,6 +454,7 @@ static struct {
     .l3x = 0, .l3x_depth = 3, .l3x_min = 1, .l3x_top = 4, .l3x_ext = 1, .l3x_w = 1 << 20,
     .qfit = 0, .qfit_depth = 3, .qkeep = 0, .qkeep_min = 0, .qpot = 0, .qpot_depth = 3, .qpot_w = 1000, .qpot_tact = 99, .probcut = 0, .pc_depth = 5, .pc_margin = 300, .pc_red = 3, .pc_moves = 3, .def_scale = 52, .lmr_tact = 0, .ttfirst = 1, .tfut = 0, .tfut_margin = 600,
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
+    .rs = 0, .rs_ql = 8, .rs_c5 = 0, .rs_lmr = 0, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 0, .rs_mcp = 0, .rs_ma = 3, .rs_mb = 10, .rs_triv = 0, .rs_fut = 0, .rs_raz = 0, .rs_hist = 0, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0,
     .smp_pick = 1, .smp_solver = 0, .solver_own = 40, .solver_ms = 20, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
     .ns = 0, .ns_c3 = 4, .ns_c4 = 4, .ns_lk = 120, .ns_lmin = 2, .ns_r4 = 4, .ns_r3 = 4, .ns_rpv = 4, .ns_rimp = 2, .ns_rh = 0,
     .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0, .ns_qd = 0, .qs4 = 0, .ns_ql = 0, .ns_qlfull = 1, .ns_mt = 0, .ns_mtk = 100, .ns_root = 0,
@@ -516,6 +519,26 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "threads")) search_set_threads((int)v);
     else if (!strcmp(name, "smp_pick")) sp.smp_pick = (int)v;
     else if (!strcmp(name, "smp_par")) sp.smp_par = (int)v;
+    else if (!strcmp(name, "rs")) sp.rs = (int)v;
+    else if (!strcmp(name, "rs_ql")) sp.rs_ql = (int)v;
+    else if (!strcmp(name, "rs_c5")) sp.rs_c5 = (int)v;
+    else if (!strcmp(name, "rs_lmr")) sp.rs_lmr = (int)v;
+    else if (!strcmp(name, "rs_rpv")) sp.rs_rpv = (int)v;
+    else if (!strcmp(name, "rs_rcut")) sp.rs_rcut = (int)v;
+    else if (!strcmp(name, "rs_r4")) sp.rs_r4 = (int)v;
+    else if (!strcmp(name, "rs_r3")) sp.rs_r3 = (int)v;
+    else if (!strcmp(name, "rs_rh")) sp.rs_rh = (int)v;
+    else if (!strcmp(name, "rs_mcp")) sp.rs_mcp = (int)v;
+    else if (!strcmp(name, "rs_ma")) sp.rs_ma = (int)v;
+    else if (!strcmp(name, "rs_mb")) sp.rs_mb = (int)v;
+    else if (!strcmp(name, "rs_triv")) sp.rs_triv = (int)v;
+    else if (!strcmp(name, "rs_fut")) sp.rs_fut = (int)v;
+    else if (!strcmp(name, "rs_raz")) sp.rs_raz = (int)v;
+    else if (!strcmp(name, "rs_hist")) sp.rs_hist = (int)v;
+    else if (!strcmp(name, "rs_iir")) sp.rs_iir = (int)v;
+    else if (!strcmp(name, "rs_aimp")) sp.rs_aimp = (int)v;
+    else if (!strcmp(name, "rs_ttext")) sp.rs_ttext = (int)v;
+    else if (!strcmp(name, "rs_root")) sp.rs_root = (int)v;
     else if (!strcmp(name, "smp_solver")) sp.smp_solver = (int)v;
     else if (!strcmp(name, "solver_own")) sp.solver_own = (int)v;
     else if (!strcmp(name, "solver_ms")) sp.solver_ms = (int)v;
@@ -1811,6 +1834,7 @@ moves_loop:
 }
 
 #include "ns.inc"
+#include "rs.inc"
 
 // ---------------------------------------------------------------- ルート
 
@@ -1867,6 +1891,7 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
             if ((depth + SKIP_PHASE[k]) / SKIP_SIZE[k] % 2) continue;
         }
         c->root_depth = depth;
+        c->seval[0] = evaluate(b);   // 組み直した探索 (rs) の「評価が良くなっているか」用
         double it0 = now_ms();
         // 本探索の中の ts を、根の手番側が前の反復で -ts_tree_root 以下 (相手が押している) のときだけ使う
         tstree_gate = !sp.ts_tree_root || (depth > 1 && prev_score <= -sp.ts_tree_root);
@@ -1893,7 +1918,21 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
                     continue;
                 }
                 board_move(b, p);
-                if (sp.ns) {
+                if (sp.rs) {
+                    // 組み直した探索 (rs.inc): 深さは RSU 単位。根の 3 手目以降は rs_root で削れる
+                    if (searched == 0) v = -rs_pvs(c, -beta, -alpha, (depth - 1) * RSU, 1, 1, 0);
+                    else {
+                        int rr = 0;
+                        if (sp.rs_root && searched >= 2 && depth >= 3 && p4own < P4_BLOCK4) {
+                            if (!rs_lmr_ok) rs_lmr_init();
+                            rr = (int)(rs_lmr_tab[depth < 63 ? depth : 63][searched < 63 ? searched + 1 : 63] * sp.rs_root * RSU / 200);
+                            if (rr > (depth - 2) * RSU) rr = (depth - 2) * RSU;
+                        }
+                        v = rr ? -rs_pvs(c, -alpha - 1, -alpha, (depth - 1) * RSU - rr, 1, 0, 1) : alpha + 1;
+                        if (v > alpha && !c->stop) v = -rs_pvs(c, -alpha - 1, -alpha, (depth - 1) * RSU, 1, 0, 1);
+                        if (v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, (depth - 1) * RSU, 1, 1, 0);
+                    }
+                } else if (sp.ns) {
                     // 新しい探索 (ns.inc): 深さは NSU 単位
                     if (searched == 0) v = -ns_pvs(c, -beta, -alpha, (depth - 1) * NSU, 1, 1, 0);
                     else {
