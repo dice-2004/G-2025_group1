@@ -163,6 +163,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // 延長: 置換表の手を少し深く (S6)
         int ext = 0;
         if (sp.rs_ttext && q == ttmove) ext = sp.rs_ttext;
+        // 活三・四を作る手の延長 (相手に受けを強いる手。延びすぎないよう根の深さの ext_limit/2 倍まで)
+        if ((sp.rs_ext3 || sp.rs_ext4) && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) {
+            if (three && sp.rs_ext3 > ext) ext = sp.rs_ext3;
+            if (four && sp.rs_ext4 > ext) ext = sp.rs_ext4;
+        }
         int nd = depth - RSU + ext, v;
 
         // S2: 手ごとの削り (最初の手以外、根では 3 手目から)
@@ -186,17 +191,38 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
+            // 攻めの手 (三・四) と受けの手、相手の活三がある節点の手は削らない (rs_tact: 1 = 全部、2 = 相手の活三の節点だけ)
+            if ((sp.rs_tact == 1 && (three || four || defend)) || (sp.rs_tact && op_threat)) r = 0;
             if (r > 0) rs_stat[5]++;
         }
-        board_move(b, q);
-        if (searched == 0) {
-            v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, is_pv, !cut && !is_pv);
-        } else {
-            v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
-            if (v > alpha && r > 0 && !c->stop) { rs_stat[6]++; v = -rs_pvs(c, -alpha - 1, -alpha, nd, ply + 1, 0, !cut); }
-            if (is_pv && v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, 1, 0);
+        // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
+        // 削り r は nd が 1 手以上ある時だけ付くので、子が葉になるのは nd <= 0 の時だけ
+        int probe = 0, ev = 0;
+        if (nd <= 0 && !sp.rs_ql && !sp.no_leaf_probe && a4 < P4_BLOCK4 && ply + 1 < MAX_PLY - 2 && b->nmoves + 1 < b->size * b->size) {
+            BoardSums ls;
+            board_probe_sums(b, q, me, &ls);
+            if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4]) {
+                probe = 1;
+                ev = evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
+            }
         }
-        board_undo(b);
+        if (probe) {
+            if (searched == 0) v = -leaf_call(c, -beta, -alpha, ply + 1, ev);
+            else {
+                v = -leaf_call(c, -alpha - 1, -alpha, ply + 1, ev);
+                if (is_pv && v > alpha && v < beta && !c->stop) v = -leaf_call(c, -beta, -alpha, ply + 1, ev);
+            }
+        } else {
+            board_move(b, q);
+            if (searched == 0) {
+                v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, is_pv, !cut && !is_pv);
+            } else {
+                v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
+                if (v > alpha && r > 0 && !c->stop) { rs_stat[6]++; v = -rs_pvs(c, -alpha - 1, -alpha, nd, ply + 1, 0, !cut); }
+                if (is_pv && v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, 1, 0);
+            }
+            board_undo(b);
+        }
         if (c->stop) return 0;
         searched++;
         if (v > best) {
