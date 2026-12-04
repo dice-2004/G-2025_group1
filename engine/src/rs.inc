@@ -154,7 +154,17 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int trivial = a4 < P4_FLEX2 && d4 < P4_FLEX2;
         // S3: 手数の枝刈り (勝ち筋が残っている間だけ。四は残す)
         if (searched > 0 && best > -SCORE_WIN_MIN && !four) {
-            if (searched >= mcp_lim) { rs_stat[4]++; continue; }
+            if (searched >= mcp_lim) {
+                // ここから先の四でない手はすべて読まない (searched と best は減らない)。残りを四だけに詰めて、
+                // 残りの手を 1 手ずつ選び直す手間 (手の数の 2 乗) をなくす。読む手と順番は同じ
+                int w = i;
+                for (int j = i; j < n; j++)
+                    if (b->pat4[me][list[j].pos] >= P4_BLOCK4) list[w++] = list[j];
+                rs_stat[4] += n - w;
+                n = w;
+                i--;
+                continue;
+            }
             if (sp.rs_triv && trivial && depth < sp.rs_triv * RSU) { rs_stat[4]++; continue; }
         }
         if (restricted(b, me) && board_is_forbidden(b, q)) continue;
