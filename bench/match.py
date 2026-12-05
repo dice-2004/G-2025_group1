@@ -141,6 +141,8 @@ def play_game(black, white, opening, args, game_id):
                          pre_delay=e.get("pre_delay", 0.0))
             engines[color] = eng
             eng.start(N, args.tc, RULE_GOMOCUP_CODE[args.rule], e.get("info"))
+            if args.match_ms:
+                eng.send("INFO timeout_match %d" % args.match_ms)
     except EngineError as ex:
         for eng in engines.values():
             eng.close()
@@ -156,10 +158,14 @@ def play_game(black, white, opening, args, game_id):
                 return finish(winner, "opening-" + reason)
         record["moves"] = []
         initialized = {BLACK: False, WHITE: False}
+        left = {BLACK: args.match_ms / 1000.0, WHITE: args.match_ms / 1000.0}
         while True:
             color = ref.to_move()
             eng = engines[color]
             deadline = time.monotonic() + hard
+            if args.match_ms:
+                eng.send("INFO time_left %d" % max(1, int(left[color] * 1000)))
+                deadline = time.monotonic() + left[color] + args.time_margin
             if not initialized[color]:
                 initialized[color] = True
                 if not all_moves:
@@ -175,6 +181,10 @@ def play_game(black, white, opening, args, game_id):
                 x, y, t = eng.turn(lx, ly, deadline)
             record["moves"].append([x, y])
             record["times"].append(round(t, 3))
+            if args.match_ms:
+                left[color] -= t
+                if left[color] < 0:
+                    return finish(WHITE if color == BLACK else BLACK, "match-time")
             all_moves.append((x, y))
             done, winner, reason = ref.play(x, y)
             if done:
@@ -267,6 +277,7 @@ def main():
     ap.add_argument("--rule", default="class", choices=sorted(RULE_GOMOCUP_CODE))
     ap.add_argument("--check", type=int, default=7, help="class ルールの禁じ手設定 (1..7)")
     ap.add_argument("--tc", type=int, default=1000, help="1手の持ち時間 ms (INFO timeout_turn)")
+    ap.add_argument("--match-ms", type=int, default=0, help="対局の持ち時間 ms (各側。0 = 1 手ごとの持ち時間だけ)。使い切ったら時間切れ負け")
     ap.add_argument("--time-factor", type=float, default=3.0, help="持ち時間の何倍で時間切れ負けにするか")
     ap.add_argument("--time-margin", type=float, default=1.0, help="時間切れ判定の追加猶予 (秒)")
     ap.add_argument("--openings", default="10", help="開局ファイル or ランダム開局の数 (各開局を先後入替で2局)")
