@@ -16,6 +16,17 @@
 | ブラウザ版 | GitHub Pages https://dice-2004.github.io/G-2025_group1/ (claude/dev への push で自動ビルド・確認・公開)。対局データは Google Apps Script の記録先に自動で記録し、`engine/web/fetch_games.py` (環境変数 G2_COLLECTOR_KEY) で読み出す。2026-11-23 時点で 15 局。アーティファクト版は削除済み。[engine/web/README.md](../engine/web/README.md) |
 | 次の目標 | 完成条件 (2026-12-02 決定): 互角の開局集で Rapfi NNUE に黒番・白番それぞれ 50% 超 (サイトの開局ルールなしの白番は記録のみ)。当面は長い持ち時間 (3〜5 秒) の物差しで上げる |
 
+## 2026-12-05 機械学習の監査 (rs 既定化の後、claude/dev 3d5d033)
+- **やったこと**: プロジェクト指示の「アルゴリズム特化を守る」の各行を、claude/dev の engine/ を読んで確かめた (コード変更なし)
+- **結果: 合格**
+  - NN・NNUE・外部の重みファイルなし: engine/ に重みファイル (.bin/.onnx/.toml 等) なし。fopen は `search.c:1209` の測定用の書き出しだけ (`-DG2_TSTAT` のときのみ。既定のビルドに入らない)
+  - 既定で使う学習した重みは `eval.c:9-18` の 59 個だけ (line 12・combo 13・opp_scale・tempo・threat 32。ラベルは Rapfi 古典評価、2026-11-15 以降 eval.c は変更なし)
+  - 既定無効のまま: policy_data.c の 115 個 (`search.c:468` `.policy = 0`、rs の `.rs_rpol = 0`)、eval_table.c の 460 個 (`eval.c:19` `.use_table = 0`)、race 12 個 (`.race = 0`)、qfit 26 個 (`search.c:1120-1121`、`.qfit = 0`)。ブラウザ版 (web/build.sh・g2_wasm.c) も既定を上書きしない
+  - rs.inc: 表は ln(d)·ln(m) の計算 (`rs.inc:22-26`) と探索中の履歴だけ。学習で埋めた表なし。調整値 (rs_fut=500・rs_ma=6・rs_hist=4096 等、十数個) は同じノード数の対局で手で選んだ閾値。SPSA の結果は入っていない (不採用)
+  - 開局ブック: 最大 5 石の局面まで (`book_data.c:299` `g_book_max_stones = 5`、`book.c:82`) = 6 手目まで。2026-11-09 から変更なし。Rapfi 古典評価で生成 (gen_book.py、setup_rapfi.sh は内蔵の古典設定)
+  - Rapfi のコードなし: engine/src は C のみ (C++ のファイル・構文なし)。rs.inc は言葉の仕様 (docs/RS_SPEC.md) からの書き起こし (`rs.inc:1-5`)
+- **次にやること**: 次の大きな変更が claude/dev に入ったら再監査
+
 ## 2026-12-04 (続き 5) 評価を rs の上で測り直す (上がる向きなし、既定は変えない)
 - **やったこと**: 評価の重みを同じノード数 (8・10・12 万 × 282 局の合計) で動かした。相手は表なし Rapfi と、偏りの確かめに通常の Rapfi 10 万ノード
 - **結果**: `opp_scale` ±4〜9、`tempo` ±20〜45 はどれも下がる (表なし Rapfi 相手で既定 327.5 → 195.5〜327.5)。通常の Rapfi 相手でも同じ向き (既定 336.5、58 → 261)。
