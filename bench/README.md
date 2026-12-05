@@ -104,3 +104,4 @@ python3 bench/match.py "cmd:engine/build/pbrain-g2+p_x=1@名前" rapfi-n300k --r
 ## Rapfi NNUE を相手にする
 - `git clone --depth 1 https://github.com/dhbloo/rapfi-networks` し、`mix9svq/*`・`classical/*`・`config-example/config.toml` を `pbrain-rapfi` と同じディレクトリに置く (起動時に `Evaluator set to mix9svq` と出る)。
 - `bench/engines.local.json` (git に入れない) に `rapfi-nnue` (持ち時間) や `rapfi-nnue-n50k` (`max_node`) として登録する。NNUE の評価・手は対戦相手としてだけ使う (学習のラベル・開局ブックに使わない)。
+- 登録には `"pre_delay": 0.05` を必ず付ける (engines.json の `rapfi` と同じ)。付けないと、手を返した直後に送った TURN を Rapfi が取りこぼし、`-j 4` では 88 局中 40〜55 局が Rapfi の時間切れになった (2026-12-04。`-j 1` では起きにくい)。
