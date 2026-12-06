@@ -559,6 +559,7 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "rs_hp")) sp.rs_hp = (int)v;
     else if (!strcmp(name, "rs_hpd")) sp.rs_hpd = (int)v;
     else if (!strcmp(name, "rs_rj")) sp.rs_rj = (int)v;
+    else if (!strcmp(name, "dfpn_hinit")) g_dfpn_hinit = (int)v;
     else if (!strcmp(name, "soft_early")) sp.soft_early = (int)v;
     else if (!strcmp(name, "early_ply")) sp.early_ply = (int)v;
     else if (!strcmp(name, "smp_solver")) sp.smp_solver = (int)v;

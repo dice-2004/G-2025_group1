@@ -10,6 +10,7 @@
 long g_dfpn_vcf_nodes = 100;   // 長い VCF はルートの vcf_solve が別に調べる。小さいほうが同じ時間で詰みを多く見つける
 int g_dfpn_zone_k = 2;
 int g_dfpn_flags = 0;
+int g_dfpn_hinit = 0;   // 案 BJ: 0 = 読んでいない子の証明数は 1 (今まで)。k = 形の弱い攻めの手を k で始める
 int g_dfpn_zone_union = 1;   // 1 = dfpn_vct_zone で達四の点ごとの圏の和を取る (0 = 前の共通部分だけ)
 int g_dfpn_zone_def = P4_BLOCK3;   // 0 = 使わない。圏に入れる受け側の形の下限
 int g_dfpn_l2 = 0;      // 1 = 三でない手でも、打った後にパスしたら VCF がある手 (VCF の脅威) を攻めに入れる   // 調査用: 1 = OR の VCF の確認をしない、2 = AND の受け側の VCF の確認をしない
@@ -386,9 +387,15 @@ static void mid(int is_or, int ply, uint32_t thpn, uint32_t thdn, uint32_t *opn,
     int color = is_or ? D.att : D.def;
     uint32_t cpn[MAX_CH], cdn[MAX_CH];
     for (int i = 0; i < nch; i++) {
+        // 案 BJ (g_dfpn_hinit): 攻めの節点で、まだ読んでいない子の証明数を手の形から見積もる (四三・三三は 1、活三は 2、ほかは 3)
+        uint32_t h = 1;
+        if (g_dfpn_hinit && is_or) {
+            int a4 = b->pat4[color][ch[i]];
+            h = (a4 == P4_BLOCK4_FLEX3 || a4 == P4_FLEX3_2X || a4 == P4_FLEX4) ? 1 : (a4 >= P4_FLEX3 && a4 <= P4_FLEX3_PLUS) ? 2 : (uint32_t)g_dfpn_hinit;
+        }
         board_move_color(b, ch[i], color);
         DEntry *c = probe(dkey(b, !is_or));
-        cpn[i] = c ? c->pn : 1;
+        cpn[i] = c ? c->pn : h;
         cdn[i] = c ? c->dn : 1;
         board_undo(b);
     }

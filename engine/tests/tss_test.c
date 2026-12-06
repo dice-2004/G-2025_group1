@@ -885,6 +885,7 @@ int main(int argc, char **argv) {
     if (getenv("DFPN_L2")) g_dfpn_l2 = atoi(getenv("DFPN_L2"));
     if (getenv("DFPN_FLAGS")) g_dfpn_flags = atoi(getenv("DFPN_FLAGS"));
     if (getenv("DFPN_ZONE")) g_dfpn_zone_k = atoi(getenv("DFPN_ZONE"));
+    if (getenv("DFPN_HINIT")) g_dfpn_hinit = atoi(getenv("DFPN_HINIT"));
     if (!strcmp(argv[1], "dfpn")) return cmd_dfpn(rule, argc > 3 ? atol(argv[3]) : 100000, 0, argc > 4 ? atoi(argv[4]) : 0);
     if (getenv("L3_VCT")) g_l3_vct_nodes = atol(getenv("L3_VCT"));
     if (getenv("L3_QUIET")) g_l3_quiet_nodes = atol(getenv("L3_QUIET"));
