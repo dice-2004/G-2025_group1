@@ -39,11 +39,16 @@ static inline void rs_cmh_add(int16_t *h, int bonus) {
     *h = (int16_t)(v > 32000 ? 32000 : v < -32000 ? -32000 : v);
 }
 
-static inline int rs_off(int q, int prev) {
-    int dx = pos_x(q) - pos_x(prev), dy = pos_y(q) - pos_y(prev);
-    if (dx < -4 || dx > 4 || dy < -4 || dy > 4) return 81;
-    return (dy + 4) * 9 + dx + 4;
+// 1 次元の差 (q - prev) からずれの番号を引く表 (割り算を避ける。盤の端をまたぐ差は STRIDE が盤より広いので起きない)
+static uint8_t rs_offtab[2 * NCELL];
+static int rs_offtab_ok;
+static void rs_offtab_init(void) {
+    for (int d = 0; d < 2 * NCELL; d++) rs_offtab[d] = 81;
+    for (int dy = -4; dy <= 4; dy++)
+        for (int dx = -4; dx <= 4; dx++) rs_offtab[NCELL + dy * STRIDE + dx] = (uint8_t)((dy + 4) * 9 + dx + 4);
+    rs_offtab_ok = 1;
 }
+static inline int rs_off(int q, int prev) { return rs_offtab[NCELL + q - prev]; }
 static int16_t rs_rfu[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
 #define RS_RFU(q) rs_rfu[c->id][me][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]]
 #define RS_RCM(q) rs_rcm[c->id][me][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]]
@@ -150,6 +155,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     dp = depth / RSU;
 
     Move list[MAX_MOVES];
+    if (!rs_offtab_ok) rs_offtab_init();
     int n = gen_moves(c, list, me, op, op_threat, ttmove, ply, 0, 0);
     int prev = b->nmoves >= 1 ? b->moves[b->nmoves - 1] : -1;
     if (sp.rs_hist && prev >= 0) {
