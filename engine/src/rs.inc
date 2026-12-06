@@ -92,6 +92,8 @@ static int16_t rs_rf3[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf3: 3 �
 static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 手前 (自分の前の前の手) からのずれ
 #define RS_RF3(q) rs_rf3[c->id][me][rs_off((q), m3)][b->pat4[me][(q)]][b->pat4[op][(q)]]
 #define RS_RF4(q) rs_rf4[c->id][me][rs_off((q), m4)][b->pat4[me][(q)]][b->pat4[op][(q)]]
+static int16_t rs_rj[MAX_THREADS][3][82 * 82][P4_COUNT];   // rs_rj: [直前の相手の手からのずれ × 相手の手の、2 手前の自分の手からのずれ][自分の形]
+#define RS_RJ(q) rs_rj[c->id][me][rs_off((q), prev) * 82 + rjo][b->pat4[me][(q)]]
 #define RS_RFU(q) rs_rfu[c->id][me][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]]
 #define RS_RCM(q) rs_rcm[c->id][me][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]]
 
@@ -224,6 +226,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (sp.rs_rf4 && m4 >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RF4(list[i].pos) * sp.rs_rf4 / 4096;
+    int rjo = (prev >= 0 && lastown0 >= 0) ? rs_off(prev, lastown0) : 0;
+    if (sp.rs_rj && prev >= 0 && lastown0 >= 0)
+        for (int i = 0; i < n; i++)
+            if (list[i].pos != ttmove) list[i].score += RS_RJ(list[i].pos) * sp.rs_rj / 4096;
     if (sp.rs_rfu && lastown0 >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RFU(list[i].pos) * sp.rs_rfu / 4096;
@@ -271,6 +277,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 continue;
             }
             if (sp.rs_triv && trivial && depth < sp.rs_triv * RSU) { rs_stat[4]++; continue; }
+        }
+        // 案 BG: 浅い所で、位置によらない履歴 (BA + BD) がはっきり悪い静かな手は読まない
+        if (sp.rs_hp && searched > 0 && best > -SCORE_WIN_MIN && !four && !three && !defend && !op_threat && depth <= sp.rs_hpd * RSU) {
+            int hs = (prev >= 0 ? RS_RCM(q) : 0) + (lastown0 >= 0 ? RS_RFU(q) : 0);
+            if (hs < -sp.rs_hp * (dp > 0 ? dp : 1)) { rs_stat[4]++; continue; }
         }
         if (restricted(b, me) && board_is_forbidden(b, q)) continue;
         if (ply < MAX_PLY) c->natt[ply] = four ? 2 : three ? 1 : 0;
@@ -394,6 +405,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 }
         }
         if (sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(bestmove), bonus);
+        if (sp.rs_rj && prev >= 0 && lastown0 >= 0) rs_cmh_add(&RS_RJ(bestmove), bonus);
         if (sp.rs_rf3 && m3 >= 0) rs_cmh_add(&RS_RF3(bestmove), bonus);
         if (sp.rs_rf4 && m4 >= 0) rs_cmh_add(&RS_RF4(bestmove), bonus);
         for (int k = 0; k < nq; k++)
@@ -403,6 +415,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (sp.rs_fu && lastown >= 0) rs_cmh_add(&rs_fuh[c->id][lastown][quiet_tried[k]], -bonus);
                 if (sp.rs_rcm && prev >= 0) rs_cmh_add(&RS_RCM(quiet_tried[k]), -bonus);
                 if (sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(quiet_tried[k]), -bonus);
+                if (sp.rs_rj && prev >= 0 && lastown0 >= 0) rs_cmh_add(&RS_RJ(quiet_tried[k]), -bonus);
                 if (sp.rs_rf3 && m3 >= 0) rs_cmh_add(&RS_RF3(quiet_tried[k]), -bonus);
                 if (sp.rs_rf4 && m4 >= 0) rs_cmh_add(&RS_RF4(quiet_tried[k]), -bonus);
             }
