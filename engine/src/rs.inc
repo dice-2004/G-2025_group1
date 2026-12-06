@@ -59,6 +59,7 @@ static inline int rs_off(int q, int prev) { return (sp.rs_rfold ? rs_offtab_f : 
 static int16_t rs_rfu[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
 static int16_t rs_rf3[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf3: 3 手前 (相手の前の手) からのずれ
 static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 手前 (自分の前の前の手) からのずれ
+#define RS_COL (sp.rs_rcol ? 1 : me)   // 案 BQ: 黒白で表を共有する
 #define RS_SH (sp.rs_rshare & 1 ? 0 : c->id)   // 案 BI: 位置によらない履歴をスレッド間で共有
 #define RS_SHC (sp.rs_rshare & 2 ? 0 : c->id)  // 案 BI: 位置つきの応手の履歴も共有
 #define RS_RF3(q) rs_rf3[RS_SH][me][rs_off((q), m3)][b->pat4[me][(q)]][b->pat4[op][(q)]]
@@ -66,10 +67,10 @@ static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 �
 // 案 BL: 直前の手の種類 (0 = 静か、1 = 受け、2 = 三、3 = 四、4 = 分からない (根)) で分けた表 (rs_rctx の 1 = 応手、2 = 続けの手)
 static int16_t rs_rcx[MAX_THREADS][5][3][82][P4_COUNT][P4_COUNT];
 static int16_t rs_rfx[MAX_THREADS][5][3][82][P4_COUNT][P4_COUNT];
-#define RS_RFU(q) (*((sp.rs_rctx & 2) ? &rs_rfx[RS_SH][fty][me][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]] \
-                                      : &rs_rfu[RS_SH][me][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]]))
-#define RS_RCM(q) (*((sp.rs_rctx & 1) ? &rs_rcx[RS_SH][pty][me][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]] \
-                                      : &rs_rcm[RS_SH][me][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]]))
+#define RS_RFU(q) (*((sp.rs_rctx & 2) ? &rs_rfx[RS_SH][fty][RS_COL][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]] \
+                                      : &rs_rfu[RS_SH][RS_COL][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]]))
+#define RS_RCM(q) (*((sp.rs_rctx & 1) ? &rs_rcx[RS_SH][pty][RS_COL][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]] \
+                                      : &rs_rcm[RS_SH][RS_COL][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]]))
 // 案 BK: 根の探索のはじめに位置によらない履歴を rs_rage/4096 倍にする (0 = そのまま)
 static void rs_age(int id) {
     if (!sp.rs_rage) return;
@@ -205,6 +206,12 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (sp.rs_rfu && lastown0 >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RFU(list[i].pos) * sp.rs_rfu / 4096;
+    if (sp.rs_rkill && prev >= 0 && ply < MAX_PLY && c->rk[ply]) {
+        // 案 BT: ずれの killer。同じ手数の兄弟で切った静かな手を「直前の相手の手からのずれ」で覚え、今の直前の手に当てはめる
+        int t = prev + c->rk[ply];
+        for (int i = 0; i < n; i++)
+            if (list[i].pos == t && t != ttmove) { list[i].score += sp.rs_rkill; break; }
+    }
     if (sp.rs_fu && lastown0 >= 0) {
         const int16_t *fu = rs_fuh[c->id][lastown0];
         for (int i = 0; i < n; i++)
@@ -260,10 +267,16 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
         // 延長: 置換表の手を少し深く (S6)
         int ext = 0;
+        // 案 BN: 相手の脅威のない節点で、位置によらない履歴 (BA + BD) がはっきり悪い三・受けの手は、延長と「削らない」扱いを外す
+        int tbad = 0;
+        if (sp.rs_tred && searched > 0 && !op_threat && !four && (three || defend)) {
+            int hs = (prev >= 0 ? RS_RCM(q) : 0) + (lastown0 >= 0 ? RS_RFU(q) : 0);
+            tbad = hs < -sp.rs_tred;
+        }
         if (sp.rs_ttext && q == ttmove) ext = sp.rs_ttext;
         // 活三・四を作る手の延長 (相手に受けを強いる手。延びすぎないよう根の深さの ext_limit/2 倍まで)
         if ((sp.rs_ext3 || sp.rs_ext4) && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) {
-            if (three && sp.rs_ext3 > ext) ext = sp.rs_ext3;
+            if (three && sp.rs_ext3 > ext && !(tbad && (sp.rs_tredm & 1))) ext = sp.rs_ext3;
             if (four && sp.rs_ext4 > ext) ext = sp.rs_ext4;
         }
         int nd = depth - RSU + ext, v;
@@ -304,7 +317,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
             // 攻めの手 (三・四) と受けの手、相手の活三がある節点の手は削らない (rs_tact: 1 = 全部、2 = 相手の活三の節点だけ)
             // (rs_tact=3: 三・四・受けの手だけ削らない。相手の活三への遠い受けは削る)
-            if ((sp.rs_tact & 1 && (three || four || defend)) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) r = 0;
+            if (((sp.rs_tact & 1 && (three || four || defend)) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) && !(tbad && (sp.rs_tredm & 2))) r = 0;
             if (r > 0) rs_stat[5]++;
         }
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
@@ -388,6 +401,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (sp.rs_rf3 && m3 >= 0) rs_cmh_add(&RS_RF3(quiet_tried[k]), -bonus);
                 if (sp.rs_rf4 && m4 >= 0) rs_cmh_add(&RS_RF4(quiet_tried[k]), -bonus);
             }
+        if (sp.rs_rkill && ply < MAX_PLY && prev >= 0 && b->pat4[me][bestmove] < P4_FLEX3)
+            c->rk[ply] = rs_offtab[NCELL + bestmove - prev] < 81 ? bestmove - prev : 0;
         if (ply < MAX_PLY && b->pat4[me][bestmove] < P4_FLEX3 && c->killer[ply][0] != bestmove) {
             c->killer[ply][1] = c->killer[ply][0];
             c->killer[ply][0] = bestmove;
