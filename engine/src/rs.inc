@@ -50,50 +50,11 @@ static void rs_offtab_init(void) {
 }
 static inline int rs_off(int q, int prev) { return rs_offtab[NCELL + q - prev]; }
 
-// 案 CF: 局所の形の補正 (rs_cor)。直前の手の周り 5x5 (中心を除く 24 点) の石の並びを手番から見たハッシュで引き、
-// 「その形の局面で、探索の値が静的評価からどれだけずれたか」を対局の中で覚えて評価に足す。表は対局の初めに空 (学習した値は持ち込まない)
-static uint32_t rs_cz[25][4];
-static int rs_cz_off[25];
-static int rs_cz_ok;
-static int16_t rs_ct[MAX_THREADS][3][1 << 16];
-static void rs_cz_init(void) {
-    uint64_t x = 0x9E3779B97F4A7C15ULL;
-    for (int k = 0; k < 25; k++) {
-        rs_cz_off[k] = (k / 5 - 2) * STRIDE + (k % 5 - 2);
-        for (int s = 0; s < 4; s++) {
-            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
-            rs_cz[k][s] = (uint32_t)(x >> 16);
-        }
-    }
-    rs_cz_ok = 1;
-}
-// center: 直前の手 (mover の石。盤にまだ置いていなくてもよい)
-static inline int rs_ckey(const Board *b, int center, int mover) {
-    uint32_t h = 0;
-    for (int k = 0; k < 25; k++) {
-        if (k == 12) continue;
-        if (sp.rs_crad == 1 && (k / 5 == 0 || k / 5 == 4 || k % 5 == 0 || k % 5 == 4)) continue;   // 3x3 だけ
-        int v = b->cell[center + rs_cz_off[k]];
-        int st = v == EMPTY ? 0 : v == WALL ? 3 : v == mover ? 1 : 2;
-        h ^= rs_cz[k][st];
-    }
-    return (int)(h & 0xFFFF);
-}
-static inline int rs_corr(const Ctx *c, const Board *b, int center, int mover) {
-    return rs_ct[c->id][opp_color(mover)][rs_ckey(b, center, mover)] * sp.rs_cor / 100;
-}
-static int rs_ql_corr(const Ctx *c, const Board *b) {
-    if (!rs_cz_ok) rs_cz_init();
-    int last = b->moves[b->nmoves - 1];
-    return rs_corr(c, b, last, b->cell[last]);
-}
 static int16_t rs_rfu[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
 static int16_t rs_rf3[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf3: 3 手前 (相手の前の手) からのずれ
 static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 手前 (自分の前の前の手) からのずれ
 #define RS_RF3(q) rs_rf3[c->id][me][rs_off((q), m3)][b->pat4[me][(q)]][b->pat4[op][(q)]]
 #define RS_RF4(q) rs_rf4[c->id][me][rs_off((q), m4)][b->pat4[me][(q)]][b->pat4[op][(q)]]
-static int16_t rs_rj[MAX_THREADS][3][82 * 82][P4_COUNT];   // rs_rj: [直前の相手の手からのずれ × 相手の手の、2 手前の自分の手からのずれ][自分の形]
-#define RS_RJ(q) rs_rj[c->id][me][rs_off((q), prev) * 82 + rjo][b->pat4[me][(q)]]
 #define RS_RFU(q) rs_rfu[c->id][me][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]]
 #define RS_RCM(q) rs_rcm[c->id][me][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]]
 
@@ -153,16 +114,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     }
 
     // 静的評価: 相手が活三を作った直後は親の評価を裏返して使う (受けるしかない局面を評価で判断しない)
-    int sev, sraw = 0, ckey = -1;
+    int sev;
     if (op_threat && ply > 1) sev = -c->seval[ply - 1];
-    else {
-        sev = sraw = evaluate(b);
-        if (sp.rs_cor && b->nmoves >= 1) {
-            if (!rs_cz_ok) rs_cz_init();
-            ckey = rs_ckey(b, b->moves[b->nmoves - 1], op);
-            sev += rs_ct[c->id][me][ckey] * sp.rs_cor / 100;
-        }
-    }
+    else sev = evaluate(b);
     if (ply < MAX_PLY) c->seval[ply] = sev;
     int eval = sev;
     // 置換表の値のほうが確かな向きなら、それを評価の代わりに使う
@@ -226,10 +180,6 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (sp.rs_rf4 && m4 >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RF4(list[i].pos) * sp.rs_rf4 / 4096;
-    int rjo = (prev >= 0 && lastown0 >= 0) ? rs_off(prev, lastown0) : 0;
-    if (sp.rs_rj && prev >= 0 && lastown0 >= 0)
-        for (int i = 0; i < n; i++)
-            if (list[i].pos != ttmove) list[i].score += RS_RJ(list[i].pos) * sp.rs_rj / 4096;
     if (sp.rs_rfu && lastown0 >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RFU(list[i].pos) * sp.rs_rfu / 4096;
@@ -344,7 +294,6 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4]) {
                 probe = 1;
                 ev = evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
-                if (sp.rs_cor) { if (!rs_cz_ok) rs_cz_init(); ev += rs_corr(c, b, q, me); }
             }
         }
         if (probe) {
@@ -405,7 +354,6 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 }
         }
         if (sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(bestmove), bonus);
-        if (sp.rs_rj && prev >= 0 && lastown0 >= 0) rs_cmh_add(&RS_RJ(bestmove), bonus);
         if (sp.rs_rf3 && m3 >= 0) rs_cmh_add(&RS_RF3(bestmove), bonus);
         if (sp.rs_rf4 && m4 >= 0) rs_cmh_add(&RS_RF4(bestmove), bonus);
         for (int k = 0; k < nq; k++)
@@ -415,7 +363,6 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (sp.rs_fu && lastown >= 0) rs_cmh_add(&rs_fuh[c->id][lastown][quiet_tried[k]], -bonus);
                 if (sp.rs_rcm && prev >= 0) rs_cmh_add(&RS_RCM(quiet_tried[k]), -bonus);
                 if (sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(quiet_tried[k]), -bonus);
-                if (sp.rs_rj && prev >= 0 && lastown0 >= 0) rs_cmh_add(&RS_RJ(quiet_tried[k]), -bonus);
                 if (sp.rs_rf3 && m3 >= 0) rs_cmh_add(&RS_RF3(quiet_tried[k]), -bonus);
                 if (sp.rs_rf4 && m4 >= 0) rs_cmh_add(&RS_RF4(quiet_tried[k]), -bonus);
             }
@@ -425,17 +372,6 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
     }
     int flag = best >= beta ? TT_LOWER : (best > alpha0 ? TT_EXACT : TT_UPPER);
-    if (ckey >= 0 && !c->stop && depth >= RSU && searched > 0 && best > -SCORE_WIN_MIN && best < SCORE_WIN_MIN &&
-        !(best >= beta && best <= sev) && !(best <= alpha0 && best >= sev)) {
-        // 案 CF: 探索の値と素の静的評価の差を、局所の形の表に寄せる (深いほど強く)
-        int t = best - sraw;
-        if (t > sp.rs_cmax) t = sp.rs_cmax;
-        if (t < -sp.rs_cmax) t = -sp.rs_cmax;
-        int16_t *e = &rs_ct[c->id][me][ckey];
-        int w = 4 * (dp + 1);
-        if (w > 32) w = 32;
-        *e = (int16_t)(*e + (t - *e) * w / 64);
-    }
     tt_store(b->hash, best, bestmove, depth, flag, ply);
     return best;
 }
