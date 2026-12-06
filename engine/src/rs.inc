@@ -50,6 +50,10 @@ static void rs_offtab_init(void) {
 }
 static inline int rs_off(int q, int prev) { return rs_offtab[NCELL + q - prev]; }
 static int16_t rs_rfu[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
+static int16_t rs_rf3[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf3: 3 手前 (相手の前の手) からのずれ
+static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 手前 (自分の前の前の手) からのずれ
+#define RS_RF3(q) rs_rf3[c->id][me][rs_off((q), m3)][b->pat4[me][(q)]][b->pat4[op][(q)]]
+#define RS_RF4(q) rs_rf4[c->id][me][rs_off((q), m4)][b->pat4[me][(q)]][b->pat4[op][(q)]]
 #define RS_RFU(q) rs_rfu[c->id][me][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]]
 #define RS_RCM(q) rs_rcm[c->id][me][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]]
 
@@ -168,6 +172,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RCM(list[i].pos) * sp.rs_rcm / 4096;
     int lastown0 = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
+    int m3 = b->nmoves >= 3 ? b->moves[b->nmoves - 3] : -1, m4 = b->nmoves >= 4 ? b->moves[b->nmoves - 4] : -1;
+    if (sp.rs_rf3 && m3 >= 0)
+        for (int i = 0; i < n; i++)
+            if (list[i].pos != ttmove) list[i].score += RS_RF3(list[i].pos) * sp.rs_rf3 / 4096;
+    if (sp.rs_rf4 && m4 >= 0)
+        for (int i = 0; i < n; i++)
+            if (list[i].pos != ttmove) list[i].score += RS_RF4(list[i].pos) * sp.rs_rf4 / 4096;
     if (sp.rs_rfu && lastown0 >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RFU(list[i].pos) * sp.rs_rfu / 4096;
@@ -327,6 +338,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (sp.rs_fu && lastown >= 0) rs_cmh_add(&rs_fuh[c->id][lastown][bestmove], bonus);
         if (sp.rs_rcm && prev >= 0) rs_cmh_add(&RS_RCM(bestmove), bonus);
         if (sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(bestmove), bonus);
+        if (sp.rs_rf3 && m3 >= 0) rs_cmh_add(&RS_RF3(bestmove), bonus);
+        if (sp.rs_rf4 && m4 >= 0) rs_cmh_add(&RS_RF4(bestmove), bonus);
         for (int k = 0; k < nq; k++)
             if (quiet_tried[k] != bestmove) {
                 rs_hist_add(&c->history[me][quiet_tried[k]], -bonus);
@@ -334,6 +347,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (sp.rs_fu && lastown >= 0) rs_cmh_add(&rs_fuh[c->id][lastown][quiet_tried[k]], -bonus);
                 if (sp.rs_rcm && prev >= 0) rs_cmh_add(&RS_RCM(quiet_tried[k]), -bonus);
                 if (sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(quiet_tried[k]), -bonus);
+                if (sp.rs_rf3 && m3 >= 0) rs_cmh_add(&RS_RF3(quiet_tried[k]), -bonus);
+                if (sp.rs_rf4 && m4 >= 0) rs_cmh_add(&RS_RF4(quiet_tried[k]), -bonus);
             }
         if (ply < MAX_PLY && b->pat4[me][bestmove] < P4_FLEX3 && c->killer[ply][0] != bestmove) {
             c->killer[ply][1] = c->killer[ply][0];
