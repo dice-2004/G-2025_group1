@@ -12,6 +12,7 @@
 long rs_stat[8];   // 0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
 static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前の相手の手][この手] 応手の履歴
 static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
+static int16_t rs_rcm[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rcm: 位置によらない応手の履歴 [色][1 手前の相手の手からのずれ][自分の形][相手の形]
 static uint8_t rs_nmp[MAX_THREADS][MAX_PLY + 2];      // その手数でパス (null move) をした印
 static float rs_lmr_tab[64][64];
 static int rs_lmr_ok;
@@ -37,6 +38,15 @@ static inline void rs_cmh_add(int16_t *h, int bonus) {
     int v = *h + bonus - *h * a / 16384;
     *h = (int16_t)(v > 32000 ? 32000 : v < -32000 ? -32000 : v);
 }
+
+static inline int rs_off(int q, int prev) {
+    int dx = pos_x(q) - pos_x(prev), dy = pos_y(q) - pos_y(prev);
+    if (dx < -4 || dx > 4 || dy < -4 || dy > 4) return 81;
+    return (dy + 4) * 9 + dx + 4;
+}
+static int16_t rs_rfu[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
+#define RS_RFU(q) rs_rfu[c->id][me][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]]
+#define RS_RCM(q) rs_rcm[c->id][me][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]]
 
 static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, int cut) {
     Board *b = c->b;
@@ -148,7 +158,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += cm[list[i].pos] * sp.rs_hist / 4096;
     }
+    if (sp.rs_rcm && prev >= 0)
+        for (int i = 0; i < n; i++)
+            if (list[i].pos != ttmove) list[i].score += RS_RCM(list[i].pos) * sp.rs_rcm / 4096;
     int lastown0 = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
+    if (sp.rs_rfu && lastown0 >= 0)
+        for (int i = 0; i < n; i++)
+            if (list[i].pos != ttmove) list[i].score += RS_RFU(list[i].pos) * sp.rs_rfu / 4096;
     if (sp.rs_fu && lastown0 >= 0) {
         const int16_t *fu = rs_fuh[c->id][lastown0];
         for (int i = 0; i < n; i++)
@@ -224,7 +240,15 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
             // 続けての攻め: 2 手前の自分の手が三・四で、この手も三・四なら削りを減らす
             if (!op_threat && ply >= 2 && c->natt[ply - 2] && (three || four)) r -= RSU / 2;
-            if (sp.rs_rh) r -= c->history[me][q] / sp.rs_rh;
+            if (sp.rs_rh) {
+                int hs = c->history[me][q];
+                // rs_rhc: 削りの加減に応手の履歴 (1 = 位置の応手、2 = 位置によらない応手も) を足す
+                if (sp.rs_rhc && prev >= 0) {
+                    hs += rs_cmh[c->id][prev][q];
+                    if (sp.rs_rhc >= 2) hs += RS_RCM(q);
+                }
+                r -= hs / sp.rs_rh;
+            }
             if (sp.rs_rpol) {
                 // 形の点が候補の最大より低いほど深く削る (1 手分まで)
                 int extra = (vmax - list[i].value) / sp.rs_rpol;
@@ -295,11 +319,15 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         rs_hist_add(&c->history[me][bestmove], bonus);
         if (sp.rs_hist && prev >= 0) rs_cmh_add(&rs_cmh[c->id][prev][bestmove], bonus);
         if (sp.rs_fu && lastown >= 0) rs_cmh_add(&rs_fuh[c->id][lastown][bestmove], bonus);
+        if (sp.rs_rcm && prev >= 0) rs_cmh_add(&RS_RCM(bestmove), bonus);
+        if (sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(bestmove), bonus);
         for (int k = 0; k < nq; k++)
             if (quiet_tried[k] != bestmove) {
                 rs_hist_add(&c->history[me][quiet_tried[k]], -bonus);
                 if (sp.rs_hist && prev >= 0) rs_cmh_add(&rs_cmh[c->id][prev][quiet_tried[k]], -bonus);
                 if (sp.rs_fu && lastown >= 0) rs_cmh_add(&rs_fuh[c->id][lastown][quiet_tried[k]], -bonus);
+                if (sp.rs_rcm && prev >= 0) rs_cmh_add(&RS_RCM(quiet_tried[k]), -bonus);
+                if (sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(quiet_tried[k]), -bonus);
             }
         if (ply < MAX_PLY && b->pat4[me][bestmove] < P4_FLEX3 && c->killer[ply][0] != bestmove) {
             c->killer[ply][1] = c->killer[ply][0];

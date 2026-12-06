@@ -392,7 +392,7 @@ static struct {
     int smp_pick;       // 1 = 補助スレッドの結果 (勝ちの読み切り・より深い反復) も使う
     int smp_par;        // 1 = 複数スレッドのとき、ルートの詰み探索 (df-pn・ts) の間も補助スレッドに αβ を読ませる
     // 探索の組み直し (rs.inc、THINKING_LOG 14 章)
-    int rs, rs_ql, rs_c5, rs_lmr, rs_rpv, rs_rcut, rs_r4, rs_r3, rs_rh, rs_mcp, rs_ma, rs_mb, rs_triv, rs_fut, rs_raz, rs_hist, rs_iir, rs_aimp, rs_ttext, rs_root, rs_ext3, rs_ext4, rs_tact, rs_nm, rs_nmd, rs_fu, rs_rpol, soft_early, early_ply;
+    int rs, rs_ql, rs_c5, rs_lmr, rs_rpv, rs_rcut, rs_r4, rs_r3, rs_rh, rs_mcp, rs_ma, rs_mb, rs_triv, rs_fut, rs_raz, rs_hist, rs_iir, rs_aimp, rs_ttext, rs_root, rs_ext3, rs_ext4, rs_tact, rs_nm, rs_nmd, rs_fu, rs_rpol, rs_rcm, rs_rhc, rs_rfu, soft_early, early_ply;
     int smp_solver;     // 1 = 複数スレッドのとき、最後のスレッドを詰み専用にする (自分の VCT を長く調べ、主スレッドの最善手の後の相手の VCT を確かめ続ける)
     int solver_own;     // 詰み専用スレッドが自分の VCT に使う時間 (上限時間の %)
     int solver_ms;      // 最善手の確かめの最初の時間 (ms)。確かめられなければ倍にする
@@ -454,7 +454,7 @@ static struct {
     .l3x = 0, .l3x_depth = 3, .l3x_min = 1, .l3x_top = 4, .l3x_ext = 1, .l3x_w = 1 << 20,
     .qfit = 0, .qfit_depth = 3, .qkeep = 0, .qkeep_min = 0, .qpot = 0, .qpot_depth = 3, .qpot_w = 1000, .qpot_tact = 99, .probcut = 0, .pc_depth = 5, .pc_margin = 300, .pc_red = 3, .pc_moves = 3, .def_scale = 52, .lmr_tact = 0, .ttfirst = 1, .tfut = 0, .tfut_margin = 600,
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
-    .rs = 1, .rs_ql = 0, .rs_c5 = 0, .rs_lmr = 100, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 4096, .rs_mcp = 1, .rs_ma = 6, .rs_mb = 10, .rs_triv = 0, .rs_fut = 500, .rs_raz = 0, .rs_hist = 4096, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0, .rs_ext3 = 4, .rs_ext4 = 0, .rs_tact = 1, .rs_nm = 0, .rs_nmd = 3, .rs_fu = 0, .rs_rpol = 0, .soft_early = 0, .early_ply = 30,
+    .rs = 1, .rs_ql = 0, .rs_c5 = 0, .rs_lmr = 100, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 4096, .rs_mcp = 1, .rs_ma = 6, .rs_mb = 10, .rs_triv = 0, .rs_fut = 500, .rs_raz = 0, .rs_hist = 4096, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0, .rs_ext3 = 4, .rs_ext4 = 0, .rs_tact = 1, .rs_nm = 0, .rs_nmd = 3, .rs_fu = 0, .rs_rpol = 0, .rs_rcm = 0, .rs_rhc = 0, .rs_rfu = 0, .soft_early = 0, .early_ply = 30,
     .smp_pick = 1, .smp_solver = 0, .solver_own = 40, .solver_ms = 20, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
     .ns = 0, .ns_c3 = 4, .ns_c4 = 4, .ns_lk = 120, .ns_lmin = 2, .ns_r4 = 4, .ns_r3 = 4, .ns_rpv = 4, .ns_rimp = 2, .ns_rh = 0,
     .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0, .ns_qd = 0, .qs4 = 0, .ns_ql = 0, .ns_qlfull = 1, .ns_mt = 0, .ns_mtk = 100, .ns_root = 0,
@@ -548,6 +548,9 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "rs_nmd")) sp.rs_nmd = (int)v;
     else if (!strcmp(name, "rs_fu")) sp.rs_fu = (int)v;
     else if (!strcmp(name, "rs_rpol")) sp.rs_rpol = (int)v;
+    else if (!strcmp(name, "rs_rcm")) sp.rs_rcm = (int)v;
+    else if (!strcmp(name, "rs_rhc")) sp.rs_rhc = (int)v;
+    else if (!strcmp(name, "rs_rfu")) sp.rs_rfu = (int)v;
     else if (!strcmp(name, "soft_early")) sp.soft_early = (int)v;
     else if (!strcmp(name, "early_ply")) sp.early_ply = (int)v;
     else if (!strcmp(name, "smp_solver")) sp.smp_solver = (int)v;
