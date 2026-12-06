@@ -41,22 +41,43 @@ static inline void rs_cmh_add(int16_t *h, int bonus) {
 
 // 1 次元の差 (q - prev) からずれの番号を引く表 (割り算を避ける。盤の端をまたぐ差は STRIDE が盤より広いので起きない)
 static uint8_t rs_offtab[2 * NCELL];
+static uint8_t rs_offtab_f[2 * NCELL];   // 案 BM: 8 通りの対称をたたんだずれ (|dy|,|dx| を小さい順に)
 static int rs_offtab_ok;
 static void rs_offtab_init(void) {
-    for (int d = 0; d < 2 * NCELL; d++) rs_offtab[d] = 81;
+    for (int d = 0; d < 2 * NCELL; d++) rs_offtab[d] = rs_offtab_f[d] = 81;
     for (int dy = -4; dy <= 4; dy++)
-        for (int dx = -4; dx <= 4; dx++) rs_offtab[NCELL + dy * STRIDE + dx] = (uint8_t)((dy + 4) * 9 + dx + 4);
+        for (int dx = -4; dx <= 4; dx++) {
+            rs_offtab[NCELL + dy * STRIDE + dx] = (uint8_t)((dy + 4) * 9 + dx + 4);
+            int a = dy < 0 ? -dy : dy, e = dx < 0 ? -dx : dx;
+            if (a > e) { int t = a; a = e; e = t; }
+            rs_offtab_f[NCELL + dy * STRIDE + dx] = (uint8_t)(a * 9 + e);
+        }
     rs_offtab_ok = 1;
 }
-static inline int rs_off(int q, int prev) { return rs_offtab[NCELL + q - prev]; }
+static inline int rs_off(int q, int prev) { return (sp.rs_rfold ? rs_offtab_f : rs_offtab)[NCELL + q - prev]; }
 
 static int16_t rs_rfu[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
 static int16_t rs_rf3[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf3: 3 手前 (相手の前の手) からのずれ
 static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 手前 (自分の前の前の手) からのずれ
-#define RS_RF3(q) rs_rf3[c->id][me][rs_off((q), m3)][b->pat4[me][(q)]][b->pat4[op][(q)]]
-#define RS_RF4(q) rs_rf4[c->id][me][rs_off((q), m4)][b->pat4[me][(q)]][b->pat4[op][(q)]]
-#define RS_RFU(q) rs_rfu[c->id][me][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]]
-#define RS_RCM(q) rs_rcm[c->id][me][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]]
+#define RS_SH (sp.rs_rshare & 1 ? 0 : c->id)   // 案 BI: 位置によらない履歴をスレッド間で共有
+#define RS_SHC (sp.rs_rshare & 2 ? 0 : c->id)  // 案 BI: 位置つきの応手の履歴も共有
+#define RS_RF3(q) rs_rf3[RS_SH][me][rs_off((q), m3)][b->pat4[me][(q)]][b->pat4[op][(q)]]
+#define RS_RF4(q) rs_rf4[RS_SH][me][rs_off((q), m4)][b->pat4[me][(q)]][b->pat4[op][(q)]]
+// 案 BL: 直前の手の種類 (0 = 静か、1 = 受け、2 = 三、3 = 四、4 = 分からない (根)) で分けた表 (rs_rctx の 1 = 応手、2 = 続けの手)
+static int16_t rs_rcx[MAX_THREADS][5][3][82][P4_COUNT][P4_COUNT];
+static int16_t rs_rfx[MAX_THREADS][5][3][82][P4_COUNT][P4_COUNT];
+#define RS_RFU(q) (*((sp.rs_rctx & 2) ? &rs_rfx[RS_SH][fty][me][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]] \
+                                      : &rs_rfu[RS_SH][me][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]]))
+#define RS_RCM(q) (*((sp.rs_rctx & 1) ? &rs_rcx[RS_SH][pty][me][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]] \
+                                      : &rs_rcm[RS_SH][me][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]]))
+// 案 BK: 根の探索のはじめに位置によらない履歴を rs_rage/4096 倍にする (0 = そのまま)
+static void rs_age(int id) {
+    if (!sp.rs_rage) return;
+    int16_t *t[4] = {&rs_rcm[id][0][0][0][0], &rs_rfu[id][0][0][0][0], &rs_rcx[id][0][0][0][0][0], &rs_rfx[id][0][0][0][0][0]};
+    long n[4] = {3L * 82 * P4_COUNT * P4_COUNT, 3L * 82 * P4_COUNT * P4_COUNT, 15L * 82 * P4_COUNT * P4_COUNT, 15L * 82 * P4_COUNT * P4_COUNT};
+    for (int k = 0; k < 4; k++)
+        for (long i = 0; i < n[k]; i++) t[k][i] = (int16_t)(t[k][i] * sp.rs_rage / 4096);
+}
 
 static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, int cut) {
     Board *b = c->b;
@@ -165,10 +186,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int prev = b->nmoves >= 1 ? b->moves[b->nmoves - 1] : -1;
     if (sp.rs_hist && prev >= 0) {
         // S5: 1 手前の相手の手への応手の履歴を並べ方に足す
-        const int16_t *cm = rs_cmh[c->id][prev];
+        const int16_t *cm = rs_cmh[RS_SHC][prev];
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += cm[list[i].pos] * sp.rs_hist / 4096;
     }
+    int pty = ply > 0 ? c->mvty[ply - 1] : 4, fty = ply > 1 ? c->mvty[ply - 2] : 4;
     if (sp.rs_rcm && prev >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RCM(list[i].pos) * sp.rs_rcm / 4096;
@@ -234,7 +256,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (hs < -sp.rs_hp * (dp > 0 ? dp : 1)) { rs_stat[4]++; continue; }
         }
         if (restricted(b, me) && board_is_forbidden(b, q)) continue;
-        if (ply < MAX_PLY) c->natt[ply] = four ? 2 : three ? 1 : 0;
+        if (ply < MAX_PLY) c->natt[ply] = four ? 2 : three ? 1 : 0, c->mvty[ply] = four ? 3 : three ? 2 : defend ? 1 : 0;
 
         // 延長: 置換表の手を少し深く (S6)
         int ext = 0;
@@ -267,7 +289,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 int hs = c->history[me][q];
                 // rs_rhc: 削りの加減に応手の履歴 (1 = 位置の応手、2 = 位置によらない応手も) を足す
                 if (sp.rs_rhc && prev >= 0) {
-                    hs += rs_cmh[c->id][prev][q];
+                    hs += rs_cmh[RS_SHC][prev][q];
                     if (sp.rs_rhc >= 2) hs += RS_RCM(q);
                 }
                 r -= hs / sp.rs_rh;
@@ -340,7 +362,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int bonus = dp * dp * 32 + 16;
         if (bonus > 4000) bonus = 4000;
         rs_hist_add(&c->history[me][bestmove], bonus);
-        if (sp.rs_hist && prev >= 0) rs_cmh_add(&rs_cmh[c->id][prev][bestmove], bonus);
+        if (sp.rs_hist && prev >= 0) rs_cmh_add(&rs_cmh[RS_SHC][prev][bestmove], bonus);
         if (sp.rs_fu && lastown >= 0) rs_cmh_add(&rs_fuh[c->id][lastown][bestmove], bonus);
         if (sp.rs_rcm && prev >= 0) rs_cmh_add(&RS_RCM(bestmove), bonus);
         if (sp.ph) {
@@ -359,7 +381,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         for (int k = 0; k < nq; k++)
             if (quiet_tried[k] != bestmove) {
                 rs_hist_add(&c->history[me][quiet_tried[k]], -bonus);
-                if (sp.rs_hist && prev >= 0) rs_cmh_add(&rs_cmh[c->id][prev][quiet_tried[k]], -bonus);
+                if (sp.rs_hist && prev >= 0) rs_cmh_add(&rs_cmh[RS_SHC][prev][quiet_tried[k]], -bonus);
                 if (sp.rs_fu && lastown >= 0) rs_cmh_add(&rs_fuh[c->id][lastown][quiet_tried[k]], -bonus);
                 if (sp.rs_rcm && prev >= 0) rs_cmh_add(&RS_RCM(quiet_tried[k]), -bonus);
                 if (sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(quiet_tried[k]), -bonus);
