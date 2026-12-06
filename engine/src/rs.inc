@@ -337,6 +337,16 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (sp.rs_hist && prev >= 0) rs_cmh_add(&rs_cmh[c->id][prev][bestmove], bonus);
         if (sp.rs_fu && lastown >= 0) rs_cmh_add(&rs_fuh[c->id][lastown][bestmove], bonus);
         if (sp.rs_rcm && prev >= 0) rs_cmh_add(&RS_RCM(bestmove), bonus);
+        if (sp.ph) {
+            // 形の履歴 (案 BE1): 切った手の 4 方向の形の組 (自分・相手) を上げ、その前に読んで切れなかった静かな手の形を下げる。並べ方は gen_moves が sp.ph で足す
+            ph_add(&c->ph[me][0][ph_class[board_pidx(b, me, bestmove)]], bonus);
+            ph_add(&c->ph[me][1][ph_class[board_pidx(b, op, bestmove)]], bonus);
+            for (int k = 0; k < nq; k++)
+                if (quiet_tried[k] != bestmove) {
+                    ph_add(&c->ph[me][0][ph_class[board_pidx(b, me, quiet_tried[k])]], -bonus);
+                    ph_add(&c->ph[me][1][ph_class[board_pidx(b, op, quiet_tried[k])]], -bonus);
+                }
+        }
         if (sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(bestmove), bonus);
         if (sp.rs_rf3 && m3 >= 0) rs_cmh_add(&RS_RF3(bestmove), bonus);
         if (sp.rs_rf4 && m4 >= 0) rs_cmh_add(&RS_RF4(bestmove), bonus);
