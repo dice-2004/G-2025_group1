@@ -95,6 +95,7 @@ static int ns_qs(Ctx *c, int alpha, int beta, int ply, int qd) {
 // その四を直前の自分の手の近く (5x5 と、その手を通る 4 本の線の ±4) に限る。最初の qlfull 手 (自分の手の数) は四三でないただの四も読み、
 // それより先は四三か、直前の自分の手も四だったときだけ続ける。G2 の ns_qs (盤全体の四) より呼び出しが軽い
 long ql_stat[4];   // 0 = 呼んだ、1 = 節点、2 = 勝ち
+static int rs_ql_corr(const Ctx *c, const Board *b);   // rs.inc (案 CF)
 static int ns_ql(Ctx *c, int alpha, int beta, int ply, int qd, int own, int chain) {
     Board *b = c->b;
     int me = board_side(b), op = opp_color(me);
@@ -121,6 +122,7 @@ static int ns_ql(Ctx *c, int alpha, int beta, int ply, int qd, int own, int chai
     }
     if (has_flex4(b, me)) return SCORE_WIN - ply - 2;
     int stand = evaluate(b);
+    if (sp.rs_cor && sp.rs && b->nmoves >= 1) stand += rs_ql_corr(c, b);
     if (stand >= beta || qd <= 0 || b->nmoves < 2) return stand;
     const int16_t *m4 = b->p4cnt[me];
     int plain = own < sp.ns_qlfull || chain;
