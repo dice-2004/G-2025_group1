@@ -225,8 +225,8 @@ static int rs_gen_fast(Ctx *c, Move *out, int me, int op, int op_threat, int ttm
     const uint8_t *offt = sp.rs_rfold ? rs_offtab_f : rs_offtab;
     g.o1 = offt + NCELL - prev;
     g.o2 = offt + NCELL - lastown0;
-    g.rc = sp.rs_rcm ? rs_rcm[RS_SH][RS_COL] : rs_zero_tab;
-    g.rf = sp.rs_rfu ? rs_rfu[RS_SH][RS_COL] : rs_zero_tab;
+    g.rc = sp.rs_rcm ? (const int16_t (*)[P4_COUNT][P4_COUNT])rs_rcm[RS_SH][RS_COL] : rs_zero_tab;
+    g.rf = sp.rs_rfu ? (const int16_t (*)[P4_COUNT][P4_COUNT])rs_rfu[RS_SH][RS_COL] : rs_zero_tab;
     (void)op;
     if (me == BLACK) return op_threat ? rs_gen_b1(b, out, &g, top) : rs_gen_b0(b, out, &g, top);
     return op_threat ? rs_gen_w1(b, out, &g, top) : rs_gen_w0(b, out, &g, top);
