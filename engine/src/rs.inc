@@ -276,6 +276,27 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += fu[list[i].pos] * sp.rs_fu / 4096;
     }
+    // 案 EA: 両取りの種の増減で静かな手を並べる。自分の静かな手 (三・四を作らない) を仮に打ち (盤は動かさない)、
+    // F2x2 以上 (次の 1 手で三三・四三などの両取りの形になり得る点) の数が自分で何点増え、相手で何点減るかを数える。
+    // 評価の重みではなく「次の局面の可能性の変化」を手の選び方に使う (評価に足した cnt_*・DJ とは別の使い方)
+    int seedon = (sp.rs_seed || sp.rs_seedr || sp.rs_seedx) && depth >= sp.rs_seedd * RSU && !op_threat;
+    if (seedon) {
+        int sm0 = 0, so0 = 0;
+        for (int k = P4_FLEX2_2X; k < P4_FLEX3; k++) sm0 += b->p4cnt[me][k], so0 += b->p4cnt[op][k];
+        if (sp.rs_seedm) for (int k = P4_FLEX3; k < P4_BLOCK4; k++) sm0 += b->p4cnt[me][k], so0 += b->p4cnt[op][k];
+        for (int i = 0; i < n; i++) {
+            int q = list[i].pos;
+            list[i].seed = 0;
+            if (b->pat4[me][q] >= P4_FLEX3) continue;
+            BoardSums ls;
+            board_probe_sums(b, q, me, &ls);
+            int sm = 0, so = 0;
+            for (int k = P4_FLEX2_2X; k < P4_FLEX3; k++) sm += ls.p4cnt[me][k], so += ls.p4cnt[op][k];
+            if (sp.rs_seedm) for (int k = P4_FLEX3; k < P4_BLOCK4; k++) sm += ls.p4cnt[me][k], so += ls.p4cnt[op][k];
+            list[i].seed = (sm - sm0) - (so - so0);
+            if (q != ttmove) list[i].score += list[i].seed * sp.rs_seed;
+        }
+    }
     if (!rs_lmr_ok) rs_lmr_init();
 
     // S3: 手数の枝刈りの手数
@@ -344,6 +365,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
             if (four && sp.rs_ext4 > ext) ext = sp.rs_ext4;
         }
+        // 案 EF: 種を rs_seedt 点以上増やす静かな手 (次に両取りを作れる準備の手) は rs_seedx だけ延長する
+        if (seedon && sp.rs_seedx && !four && !three && list[i].seed >= sp.rs_seedt && sp.rs_seedx > ext &&
+            2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_seedx;
         int nd = depth - RSU + ext, v;
 
         // S2: 手ごとの削り (最初の手以外、根では 3 手目から)
@@ -376,6 +400,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 // 形の点が候補の最大より低いほど深く削る (1 手分まで)
                 int extra = (vmax - list[i].value) / sp.rs_rpol;
                 r += extra < RSU ? extra : RSU;
+            }
+            if (seedon && sp.rs_seedr && !four && !three) {
+                // 案 EA: 種を増やす静かな手は削りを減らし、増やさない手は増やす (1 点あたり rs_seedr/100 手、±1 手まで)
+                int sr = (list[i].seed - 1) * sp.rs_seedr * RSU / 100;
+                if (sr > RSU) sr = RSU;
+                if (sr < -RSU) sr = -RSU;
+                r -= sr;
             }
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
