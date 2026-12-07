@@ -80,6 +80,36 @@ static void rs_age(int id) {
         for (long i = 0; i < n[k]; i++) t[k][i] = (int16_t)(t[k][i] * sp.rs_rage / 4096);
 }
 
+// 案 BU: 局所の石の並びの記憶。直前の相手の手を中心に ±rs_lzr の窓の石 (自分・相手・空・盤外) を、中心からのずれで Zobrist 風に混ぜた鍵にし、
+// その節点で切った手の「直前の手からのずれ」を覚える。盤の別の場所でも同じ並びが出れば、同じずれの点を先に読む (位置によらない置換表の手)
+static uint64_t rs_lzk[9][9][4];
+static int rs_lzk_ok;
+typedef struct { uint32_t chk; int16_t d; uint16_t pad; } RsLz;
+#define RS_LZ_BITS 16
+static RsLz rs_lz[MAX_THREADS][1 << RS_LZ_BITS];
+static void rs_lzk_init(void) {
+    uint64_t x = 0x9E3779B97F4A7C15ULL;
+    for (int i = 0; i < 9; i++)
+        for (int j = 0; j < 9; j++)
+            for (int k = 0; k < 4; k++) {
+                x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+                rs_lzk[i][j][k] = x;
+            }
+    rs_lzk_ok = 1;
+}
+static inline uint64_t rs_lkey(const Board *b, int prev, int me, int R) {
+    uint64_t k = me == BLACK ? 0x5bd1e9955bd1e995ULL : 0;
+    for (int dy = -R; dy <= R; dy++) {
+        const uint8_t *row = &b->cell[prev + dy * STRIDE];
+        for (int dx = -R; dx <= R; dx++) {
+            int v = row[dx];
+            int st = v == EMPTY ? 0 : v == me ? 1 : v == WALL ? 3 : 2;
+            k ^= rs_lzk[dy + 4][dx + 4][st];
+        }
+    }
+    return k;
+}
+
 static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, int cut) {
     Board *b = c->b;
     int me = board_side(b), op = opp_color(me);
@@ -206,6 +236,33 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (sp.rs_rfu && lastown0 >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RFU(list[i].pos) * sp.rs_rfu / 4096;
+    if (sp.rs_rvit && lastown0 >= 0) {
+        // 案 CD: 敵の急所は我が急所。自分がパスしたら相手が自分の前の手 (lastown0) に応じる点を、相手の応手の表 (BA) で見積もり、その点を先に読む
+        for (int i = 0; i < n; i++)
+            if (list[i].pos != ttmove) {
+                int q = list[i].pos;
+                int hv = rs_rcm[RS_SH][op][rs_off(q, lastown0)][b->pat4[op][q]][b->pat4[me][q]];
+                if (hv > 0) list[i].score += hv * sp.rs_rvit / 4096;
+            }
+    }
+    // 案 CG: 履歴で見た「ただ 1 つの手」。置換表の手のほかの候補がどれも BA + BD の表ではっきり悪い (切れたことがない) なら、置換表の手を延長する
+    int only_tt = 0;
+    if (sp.rs_only && ttmove >= 0 && depth >= 4 * RSU && prev >= 0 && lastown0 >= 0 && n >= 2) {
+        only_tt = 1;
+        for (int i = 0; i < n && only_tt; i++)
+            if (list[i].pos != ttmove && RS_RCM(list[i].pos) + RS_RFU(list[i].pos) >= -sp.rs_onlyt) only_tt = 0;
+    }
+    uint64_t lzkey = 0;
+    if (sp.rs_lz && prev >= 0) {
+        if (!rs_lzk_ok) rs_lzk_init();
+        lzkey = rs_lkey(b, prev, me, sp.rs_lzr);
+        const RsLz *e = &rs_lz[c->id][lzkey & ((1 << RS_LZ_BITS) - 1)];
+        if (e->chk == (uint32_t)(lzkey >> 32) && e->d) {
+            int t = prev + e->d;
+            for (int i = 0; i < n; i++)
+                if (list[i].pos == t && t != ttmove) { list[i].score += sp.rs_lz; break; }
+        }
+    }
     if (sp.rs_rkill && prev >= 0 && ply < MAX_PLY && c->rk[ply]) {
         // 案 BT: ずれの killer。同じ手数の兄弟で切った静かな手を「直前の相手の手からのずれ」で覚え、今の直前の手に当てはめる
         int t = prev + c->rk[ply];
@@ -274,9 +331,15 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             tbad = hs < -sp.rs_tred;
         }
         if (sp.rs_ttext && q == ttmove) ext = sp.rs_ttext;
+        if (sp.rs_only && q == ttmove && only_tt) ext = sp.rs_only;
         // 活三・四を作る手の延長 (相手に受けを強いる手。延びすぎないよう根の深さの ext_limit/2 倍まで)
         if ((sp.rs_ext3 || sp.rs_ext4) && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) {
-            if (three && sp.rs_ext3 > ext && !(tbad && (sp.rs_tredm & 1))) ext = sp.rs_ext3;
+            if (three && sp.rs_ext3 > ext && !(tbad && (sp.rs_tredm & 1))) {
+                ext = sp.rs_ext3;
+                // 案 CE: 1 本の線だけの活三 (P4_FLEX3) は延長を rs_e3s に、ほかの線の形も伴う三 (活三+・三三) は rs_e3m にする (-1 = rs_ext3 のまま)
+                if (a4 == P4_FLEX3 && sp.rs_e3s >= 0) ext = sp.rs_e3s;
+                if (a4 != P4_FLEX3 && sp.rs_e3m >= 0) ext = sp.rs_e3m;
+            }
             if (four && sp.rs_ext4 > ext) ext = sp.rs_ext4;
         }
         int nd = depth - RSU + ext, v;
@@ -401,6 +464,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (sp.rs_rf3 && m3 >= 0) rs_cmh_add(&RS_RF3(quiet_tried[k]), -bonus);
                 if (sp.rs_rf4 && m4 >= 0) rs_cmh_add(&RS_RF4(quiet_tried[k]), -bonus);
             }
+        if (sp.rs_lz && prev >= 0 && rs_offtab[NCELL + bestmove - prev] < 81 && (sp.rs_lzq == 0 || b->pat4[me][bestmove] < P4_FLEX3)) {
+            RsLz *e = &rs_lz[c->id][lzkey & ((1 << RS_LZ_BITS) - 1)];
+            e->chk = (uint32_t)(lzkey >> 32), e->d = (int16_t)(bestmove - prev);
+        }
         if (sp.rs_rkill && ply < MAX_PLY && prev >= 0 && b->pat4[me][bestmove] < P4_FLEX3)
             c->rk[ply] = rs_offtab[NCELL + bestmove - prev] < 81 ? bestmove - prev : 0;
         if (ply < MAX_PLY && b->pat4[me][bestmove] < P4_FLEX3 && c->killer[ply][0] != bestmove) {
