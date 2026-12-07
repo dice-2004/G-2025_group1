@@ -98,10 +98,17 @@ static inline void add_near(Board *b, int p, int delta) {
 }
 
 uint8_t g_line_id[4][NCELL], g_line_pos[4][NCELL];
+uint64_t g_line_win[32];   // [直線の中の位置 lp] lp±5 (lp を除く) の各マスの 2 ビットの下位ビット
 
 static void line_tables_init(void) {
     static int done;
     if (done) return;
+    for (int lp = 0; lp < 32; lp++) {
+        uint64_t m = 0;
+        for (int j = lp - 5; j <= lp + 5; j++)
+            if (j != lp && j >= 0 && j < 32) m |= 1ull << (2 * j);
+        g_line_win[lp] = m;
+    }
     for (int p = 0; p < NCELL; p++) {
         int gx = p % STRIDE, gy = p / STRIDE;
         g_line_id[0][p] = (uint8_t)gy, g_line_pos[0][p] = (uint8_t)gx;
@@ -177,12 +184,11 @@ static void put_stone(Board *b, int p, int color) {
         uint64_t *lw = &b->line[d][g_line_id[d][p]];
         uint64_t w = *lw | (uint64_t)color << (2 * lp);
         *lw = w;
-        // 石のあるマス・盤外のパターンは使わないので更新しない (石を取るときに戻す)
-        for (int k = 1; k <= 5; k++) {
-            int q = p + k * off;
-            if (b->cell[q] == EMPTY) refresh_dir(b, q, d, line_key(w, lp + k));
-            q = p - k * off;
-            if (b->cell[q] == EMPTY) refresh_dir(b, q, d, line_key(w, lp - k));
+        // 石のあるマス・盤外のパターンは使わないので更新しない (石を取るときに戻す)。
+        // 直線の並びから ±5 の空点だけを取り出してたどる (空点は 2 ビットが 00。マスを 1 つずつ見るより命令が少ない)
+        for (uint64_t e = ~(w | w >> 1) & g_line_win[lp]; e; e &= e - 1) {
+            int j = __builtin_ctzll(e) >> 1;
+            refresh_dir(b, p + (j - lp) * off, d, line_key(w, j));
         }
     }
 }

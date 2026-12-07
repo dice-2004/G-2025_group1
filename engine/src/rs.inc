@@ -112,6 +112,62 @@ static inline uint64_t rs_lkey(const Board *b, int prev, int me, int R) {
     return k;
 }
 
+// ---- 速さ (2026-12-08、速さのスレッド): 手の生成と並べ方の点を 1 回の繰り返しで (THINKING_LOG 17 章)
+// 既定の並べ方 (形の点 + 主の履歴 + killer + 置換表の手 + 1 手前への応手の履歴 rs_hist + BA rs_rcm + BD rs_rfu) では、
+// gen_moves で手を作った後に、rs_pvs が履歴ごとに手の一覧を 3 回回して点を足していた (命令数の約 17%)。
+// これを 1 回の繰り返しにまとめ、表の番地の計算を繰り返しの外に出し、最初に読む手 (pick_move(list, 0, n) が選ぶ手) も同時に求める。
+// 点と手の順番は前の作りと同じ (置換表の手にも履歴を足すが、1 << 28 の加点で必ず最初に選ばれるので順番は変わらない)。
+// 使うのは rs_fast_on (既定の設定) で石が 2 つ以上のときだけ。それ以外は前の作りのまま (p_rs_fast=0 でも前の作り。同じ木の確かめ用)
+static int16_t rs_defv[3][PIDX_COUNT];   // g_cell_value[c][i] * def_scale / 64 (gen_moves の守りの点と同じ値)
+static const int16_t rs_zero_row[NCELL];
+static const int16_t rs_zero_tab[82][P4_COUNT][P4_COUNT];
+static int rs_fast_on;
+// 探索の始め (search_root_main) に呼ぶ。設定と評価の表が変わっていてもここで作り直す
+static void rs_fast_init(void) {
+    rs_fast_on = sp.rs_fast && sp.def_scale >= 0 && sp.def_scale <= 64 && !sp.policy && !sp.ohist && !sp.okill && !sp.ph && !sp.def_line && !sp.keep4 &&
+                 (sp.rs_hist == 0 || sp.rs_hist == 4096) && (sp.rs_rcm == 0 || sp.rs_rcm == 4096) && (sp.rs_rfu == 0 || sp.rs_rfu == 4096) && !sp.rs_hrcm &&
+                 !sp.rs_rctx && !sp.rs_rf3 && !sp.rs_rf4 && !sp.rs_rvit && !sp.rs_lz && !sp.rs_rkill && !sp.rs_fu && !sp.rs_seed && !sp.rs_seedr && !sp.rs_seedx;
+    if (!rs_fast_on) return;
+    for (int c = BLACK; c <= WHITE; c++)
+        for (int i = 0; i < PIDX_COUNT; i++) rs_defv[c][i] = (int16_t)(g_cell_value[c][i] * DEF_SCALE / 64);
+}
+// gen_moves (mode 0、tzon 0) + rs_pvs の履歴の足し込みと同じ手・同じ点。*top = 最初の最大の点の手の番号。b->nmoves >= 2 のこと
+static int rs_gen_fast(Ctx *c, Move *out, int me, int op, int op_threat, int ttmove, int ply, int prev, int lastown0, int *top) {
+    const Board *b = c->b;
+    int x0, x1, y0, y1;
+    board_area(b, 2, &x0, &x1, &y0, &y1);
+    const int16_t *vme = g_cell_value[me], *dop = rs_defv[op];
+    const uint16_t *pim = b->pidx[me], *pio = b->pidx[op];
+    const uint8_t *p4m = b->pat4[me], *p4o = b->pat4[op];
+    const int *hist = c->history[me];
+    const int k0 = ply < MAX_PLY ? c->killer[ply][0] : -2, k1 = ply < MAX_PLY ? c->killer[ply][1] : -2;
+    const int16_t *cm = sp.rs_hist ? rs_cmh[RS_SHC][prev] : rs_zero_row;
+    const uint8_t *offt = sp.rs_rfold ? rs_offtab_f : rs_offtab;
+    const uint8_t *o1 = offt + NCELL - prev, *o2 = offt + NCELL - lastown0;
+    const int16_t (*rc)[P4_COUNT][P4_COUNT] = sp.rs_rcm ? rs_rcm[RS_SH][RS_COL] : rs_zero_tab;
+    const int16_t (*rf)[P4_COUNT][P4_COUNT] = sp.rs_rfu ? rs_rfu[RS_SH][RS_COL] : rs_zero_tab;
+    int n = 0, bs = 0, bi = 0;
+    for (int y = y0; y <= y1; y++) {
+        const int q0 = to_pos(0, y);
+        for (uint32_t row = board_cand_row(b, y); row; row &= row - 1) {   // 空いていて 2 マス以内に石のあるマス (左から順)
+            const int q = q0 + __builtin_ctz(row);
+            const int a = p4m[q], d = p4o[q];
+            if (op_threat && a < P4_BLOCK4 && !blocks_threat(b, op, q)) continue;
+            const int v = vme[pim[q]] + dop[pio[q]];
+            int s = v * 16 + hist[q] / 64 + cm[q] + rc[o1[q]][a][d] + rf[o2[q]][a][d];
+            if (q == ttmove) s += 1 << 28;
+            else if (q == k0 || q == k1) s += 1 << 12;
+            out[n].pos = q;
+            out[n].score = s;
+            out[n].value = v;
+            if (n == 0 || s > bs) bs = s, bi = n;
+            n++;
+        }
+    }
+    *top = bi;
+    return n;
+}
+
 static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, int cut) {
     Board *b = c->b;
     int me = board_side(b), op = opp_color(me);
@@ -216,19 +272,21 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
     Move list[MAX_MOVES];
     if (!rs_offtab_ok) rs_offtab_init();
-    int n = gen_moves(c, list, me, op, op_threat, ttmove, ply, 0, 0);
     int prev = b->nmoves >= 1 ? b->moves[b->nmoves - 1] : -1;
-    if (sp.rs_hist && prev >= 0) {
+    int lastown0 = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
+    // 速さ: 既定の設定では手の生成と履歴の点を 1 回の繰り返しで (rs_gen_fast)。top = 最初に読む手の番号 (-1 = pick_move で選ぶ)
+    int top = -1, fast = rs_fast_on && b->nmoves >= 2;
+    int n = fast ? rs_gen_fast(c, list, me, op, op_threat, ttmove, ply, prev, lastown0, &top) : gen_moves(c, list, me, op, op_threat, ttmove, ply, 0, 0);
+    if (!fast && sp.rs_hist && prev >= 0) {
         // S5: 1 手前の相手の手への応手の履歴を並べ方に足す
         const int16_t *cm = rs_cmh[RS_SHC][prev];
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += cm[list[i].pos] * sp.rs_hist / 4096;
     }
     int pty = ply > 0 ? c->mvty[ply - 1] : 4, fty = ply > 1 ? c->mvty[ply - 2] : 4;
-    if (sp.rs_rcm && prev >= 0)
+    if (!fast && sp.rs_rcm && prev >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RCM(list[i].pos) * (c->id && sp.rs_hrcm ? sp.rs_hrcm : sp.rs_rcm) / 4096;
-    int lastown0 = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     int m3 = b->nmoves >= 3 ? b->moves[b->nmoves - 3] : -1, m4 = b->nmoves >= 4 ? b->moves[b->nmoves - 4] : -1;
     if (sp.rs_rf3 && m3 >= 0)
         for (int i = 0; i < n; i++)
@@ -236,7 +294,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (sp.rs_rf4 && m4 >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RF4(list[i].pos) * sp.rs_rf4 / 4096;
-    if (sp.rs_rfu && lastown0 >= 0)
+    if (!fast && sp.rs_rfu && lastown0 >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RFU(list[i].pos) * (c->id && sp.rs_hrcm ? sp.rs_hrcm : sp.rs_rfu) / 4096;   // 案 CH: 補助スレッドは表の重み rs_hrcm
     if (sp.rs_rvit && lastown0 >= 0) {
@@ -317,7 +375,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int quiet_tried[MAX_MOVES], nq = 0;
     int lastown = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     for (int i = 0; i < n; i++) {
-        pick_move(list, i, n);
+        if (i == 0 && top >= 0) {
+            if (top) { Move t = list[0]; list[0] = list[top]; list[top] = t; }
+        } else pick_move(list, i, n);
         int q = list[i].pos;
         if (q == excl) continue;
         int a4 = b->pat4[me][q], d4 = b->pat4[op][q];

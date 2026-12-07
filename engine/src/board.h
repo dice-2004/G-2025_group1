@@ -25,6 +25,7 @@ typedef struct {
 #define BOARD_NLINES 64
 extern uint8_t g_line_id[4][NCELL];    // [dir][pos] pos を通る方向 dir の直線の番号
 extern uint8_t g_line_pos[4][NCELL];   // [dir][pos] その直線の中での位置 (+1 方向に 1 ずつ増える)
+extern uint64_t g_line_win[32];        // [直線の中の位置] ±5 (中心を除く) のマスの 2 ビットの下位ビットの印 (空点の取り出し用)
 
 typedef struct {
     int size;
