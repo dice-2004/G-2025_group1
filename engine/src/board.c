@@ -198,6 +198,31 @@ static void put_stone(Board *b, int p, int color) {
     put_line(b, p, color, 3);
 }
 
+// board_probe_sums の方向 d (定数) の直線の分 (put_line と同じ空点をたどり、集計の差分だけを足す)
+static inline __attribute__((always_inline)) void probe_line(const Board *b, int p, int color, int16_t (*p4)[P4_COUNT], int32_t *vb, int32_t *vw, const int d) {
+    const int off = DIR_OFFSET[d], w = PIDX_W[d], lp = g_line_pos[d][p];
+    const uint64_t lw = b->line[d][g_line_id[d][p]] | (uint64_t)color << (2 * lp);   // 置いた後の直線
+    const int base = p - lp * off;
+    for (uint64_t e = ~(lw | lw >> 1) & g_line_win[lp]; e; e &= e - 1) {   // ±5 の空点 (put_stone と同じ)
+        int j = __builtin_ctzll(e) >> 1, q = base + j * off;
+        uint8_t np2 = g_pattern2[line_key(lw, j)];
+        const uint8_t *pb = b->pat[BLACK][q], *pw = b->pat[WHITE][q];
+        int nb = np2 & 15, nw = np2 >> 4;
+        if (nb != pb[d]) {
+            int oi = b->pidx[BLACK][q], idx = oi + (nb - pb[d]) * w;
+            *vb += g_cell_value[BLACK][idx] - g_cell_value[BLACK][oi];
+            p4[BLACK][b->pat4[BLACK][q]]--;
+            p4[BLACK][g_p4_table[idx]]++;
+        }
+        if (nw != pw[d]) {
+            int oi = b->pidx[WHITE][q], idx = oi + (nw - pw[d]) * w;
+            *vw += g_cell_value[WHITE][idx] - g_cell_value[WHITE][oi];
+            p4[WHITE][b->pat4[WHITE][q]]--;
+            p4[WHITE][g_p4_table[idx]]++;
+        }
+    }
+}
+
 void board_probe_sums(const Board *b, int p, int color, BoardSums *out) {
     memcpy(out->vsum, b->vsum, sizeof out->vsum);
     memcpy(out->p4cnt, b->p4cnt, sizeof out->p4cnt);
@@ -205,28 +230,12 @@ void board_probe_sums(const Board *b, int p, int color, BoardSums *out) {
         out->vsum[c] -= g_cell_value[c][b->pidx[c][p]];
         out->p4cnt[c][b->pat4[c][p]]--;
     }
-    for (int d = 0; d < 4; d++) {
-        int off = DIR_OFFSET[d], w = PIDX_W[d], lp = g_line_pos[d][p];
-        uint64_t lw = b->line[d][g_line_id[d][p]] | (uint64_t)color << (2 * lp);   // 置いた後の直線
-        for (uint64_t e = ~(lw | lw >> 1) & g_line_win[lp]; e; e &= e - 1) {   // ±5 の空点 (put_stone と同じ)
-            int j = __builtin_ctzll(e) >> 1, q = p + (j - lp) * off;
-            uint8_t np2 = g_pattern2[line_key(lw, j)];
-            const uint8_t *pb = b->pat[BLACK][q], *pw = b->pat[WHITE][q];
-            int nb = np2 & 15, nw = np2 >> 4;
-            if (nb != pb[d]) {
-                int oi = b->pidx[BLACK][q], idx = oi + (nb - pb[d]) * w;
-                out->vsum[BLACK] += g_cell_value[BLACK][idx] - g_cell_value[BLACK][oi];
-                out->p4cnt[BLACK][b->pat4[BLACK][q]]--;
-                out->p4cnt[BLACK][g_p4_table[idx]]++;
-            }
-            if (nw != pw[d]) {
-                int oi = b->pidx[WHITE][q], idx = oi + (nw - pw[d]) * w;
-                out->vsum[WHITE] += g_cell_value[WHITE][idx] - g_cell_value[WHITE][oi];
-                out->p4cnt[WHITE][b->pat4[WHITE][q]]--;
-                out->p4cnt[WHITE][g_p4_table[idx]]++;
-            }
-        }
-    }
+    int32_t vb = out->vsum[BLACK], vw = out->vsum[WHITE];
+    probe_line(b, p, color, out->p4cnt, &vb, &vw, 0);
+    probe_line(b, p, color, out->p4cnt, &vb, &vw, 1);
+    probe_line(b, p, color, out->p4cnt, &vb, &vw, 2);
+    probe_line(b, p, color, out->p4cnt, &vb, &vw, 3);
+    out->vsum[BLACK] = vb, out->vsum[WHITE] = vw;
 }
 
 // 直前の put_stone を取り消す (着手は必ず後から順に戻すので、記録した前の値に戻せばよい。
