@@ -51,7 +51,7 @@ static void refresh_cell(Board *b, int q) {
 
 // q の方向 d の線パターンだけを作り直す (石の出入りで変わるのはその方向だけ)。変わらなければ何もしない
 // 石のあるマスのパターンは使わないので更新しない (石を取るときに refresh_cell で作り直す)
-static inline void refresh_dir(Board *b, int q, int d, uint32_t key) {
+static inline __attribute__((always_inline)) void refresh_dir(Board *b, int q, int d, uint32_t key) {
     uint8_t np2 = g_pattern2[key];
     uint8_t *pb = b->pat[BLACK][q], *pw = b->pat[WHITE][q];
     uint8_t nb = np2 & 15, nw = np2 >> 4;
@@ -150,6 +150,21 @@ void board_init(Board *b, int size, const Rule *rule) {
     }
 }
 
+// p に置いた石が通る方向 d (定数) の直線の、±5 の空点の方向 d のパターンを作り直す。
+// 石のあるマス・盤外のパターンは使わないので更新しない (石を取るときに戻す)。
+// 直線の並びから ±5 の空点だけを取り出してたどる (空点は 2 ビットが 00。マスを 1 つずつ見るより命令が少ない)
+static inline __attribute__((always_inline)) void put_line(Board *b, int p, int color, const int d) {
+    const int off = DIR_OFFSET[d], lp = g_line_pos[d][p];
+    uint64_t *lw = &b->line[d][g_line_id[d][p]];
+    uint64_t w = *lw | (uint64_t)color << (2 * lp);
+    *lw = w;
+    const int base = p - lp * off;
+    for (uint64_t e = ~(w | w >> 1) & g_line_win[lp]; e; e &= e - 1) {
+        int j = __builtin_ctzll(e) >> 1;
+        refresh_dir(b, base + j * off, d, line_key(w, j));
+    }
+}
+
 // 色を指定して石を置く/取る (履歴は触らない)
 static void put_stone(Board *b, int p, int color) {
     b->undo_mark[b->nmoves] = b->nundo;
@@ -176,18 +191,11 @@ static void put_stone(Board *b, int p, int color) {
     add_near(b, p, +1);
     b->cell[p] = (uint8_t)color;
     b->hash ^= zobrist[color][p];
-    for (int d = 0; d < 4; d++) {
-        int off = DIR_OFFSET[d], lp = g_line_pos[d][p];
-        uint64_t *lw = &b->line[d][g_line_id[d][p]];
-        uint64_t w = *lw | (uint64_t)color << (2 * lp);
-        *lw = w;
-        // 石のあるマス・盤外のパターンは使わないので更新しない (石を取るときに戻す)。
-        // 直線の並びから ±5 の空点だけを取り出してたどる (空点は 2 ビットが 00。マスを 1 つずつ見るより命令が少ない)
-        for (uint64_t e = ~(w | w >> 1) & g_line_win[lp]; e; e &= e - 1) {
-            int j = __builtin_ctzll(e) >> 1;
-            refresh_dir(b, p + (j - lp) * off, d, line_key(w, j));
-        }
-    }
+    // 方向ごとに別の繰り返しにする (方向の差分・pattern_index の重みが定数になり、レジスタも足りる)
+    put_line(b, p, color, 0);
+    put_line(b, p, color, 1);
+    put_line(b, p, color, 2);
+    put_line(b, p, color, 3);
 }
 
 void board_probe_sums(const Board *b, int p, int color, BoardSums *out) {
