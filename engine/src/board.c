@@ -175,12 +175,9 @@ static void put_stone(Board *b, int p, int color) {
     {
         int x = pos_x(p), y = pos_y(p);
         uint32_t cols = ((0x1Fu << x) >> 2) & ((1u << b->size) - 1);
-        for (int r = 0; r < 5; r++) {
-            int yy = y - 2 + r;
-            if (yy < 0 || yy >= b->size) continue;
-            sv->nearmask[r] = b->nearmask[yy];
-            b->nearmask[yy] |= cols;
-        }
+        uint32_t *nm = &b->nearmask[y];   // y-2..y+2 行 (nearmask は 2 行ずれ。盤外の行にも書くが読まない)
+        memcpy(sv->nearmask, nm, sizeof sv->nearmask);
+        for (int r = 0; r < 5; r++) nm[r] |= cols;
         b->stonemask[y] |= 1u << x;
         if (x < b->bbox[0]) b->bbox[0] = (int8_t)x;
         if (x > b->bbox[1]) b->bbox[1] = (int8_t)x;
@@ -263,10 +260,7 @@ static void remove_stone(Board *b, int p) {
     memcpy(b->p4cnt, sv->p4cnt, sizeof sv->p4cnt);
     memcpy(b->bbox, sv->bbox, sizeof b->bbox);
     int x = pos_x(p), y = pos_y(p);
-    for (int r = 0; r < 5; r++) {
-        int yy = y - 2 + r;
-        if (yy >= 0 && yy < b->size) b->nearmask[yy] = sv->nearmask[r];
-    }
+    memcpy(&b->nearmask[y], sv->nearmask, sizeof sv->nearmask);
     b->stonemask[y] &= ~(1u << x);
 }
 
@@ -386,7 +380,7 @@ int board_verify(const Board *b) {
             if (b->near[q]) nm |= 1u << x;
             if (b->cell[q] == BLACK || b->cell[q] == WHITE) st |= 1u << x;
         }
-        if (nm != b->nearmask[y] || st != b->stonemask[y]) return 0;
+        if (nm != b->nearmask[y + 2] || st != b->stonemask[y]) return 0;
     }
     uint64_t h = 0;
     for (int p = 0; p < NCELL; p++)
