@@ -342,6 +342,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             int hs = (prev >= 0 ? RS_RCM(q) : 0) + (lastown0 >= 0 ? RS_RFU(q) : 0);
             if (hs < -sp.rs_hp * (dp > 0 ? dp : 1)) { rs_stat[4]++; continue; }
         }
+        // 案 EK: 戦いの場所に絞る。浅い非 PV の節点で、直前の相手の手と自分の手の両方から rs_loc マスより遠い静かな手は読まない
+        // (局面を「今の戦い」と「それ以外」に分け、それ以外の静かな手は浅い所では考えない)
+        if (sp.rs_loc && !is_pv && searched > 0 && best > -SCORE_WIN_MIN && !four && !three && !defend && !op_threat &&
+            depth <= sp.rs_locd * RSU && prev >= 0 && lastown0 >= 0 && cheb_dist(q, prev) > sp.rs_loc && cheb_dist(q, lastown0) > sp.rs_loc) {
+            rs_stat[4]++;
+            continue;
+        }
         if (restricted(b, me) && board_is_forbidden(b, q)) continue;
         if (ply < MAX_PLY) c->natt[ply] = four ? 2 : three ? 1 : 0, c->mvty[ply] = four ? 3 : three ? 2 : defend ? 1 : 0;
 
