@@ -433,6 +433,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4]) {
                 probe = 1;
                 ev = evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
+                // 案 ER: 揺れる葉の延長。打った後に三以上を作れる点が両方合わせて rs_vol 点以上ある「揺れる」局面は、
+                // 静的評価が当てにならないので、葉で止めずに 1 手読む (rs_volpv = 1 なら PV の上だけ)
+                if (sp.rs_vol && (is_pv || !sp.rs_volpv) && 2 * (ply + 1) < sp.ext_limit * c->root_depth) {
+                    int vc = 0;
+                    for (int k = P4_FLEX3; k < P4_FIVE; k++) vc += ls.p4cnt[op][k] + ls.p4cnt[me][k];
+                    if (vc >= sp.rs_vol) probe = 0, nd = RSU;
+                }
             }
         }
         if (probe) {
