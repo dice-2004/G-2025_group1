@@ -9,7 +9,7 @@
 //   S5 履歴 (rs_hist: 主の履歴の加減と 1 手前への応手の履歴)、S6 PV の扱い (rs_iir / rs_aimp / rs_ttext)
 #define RSU 4
 
-long rs_stat[8];   // 0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
+long rs_stat[10];   // 0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
 static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前の相手の手][この手] 応手の履歴
 static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
 static int16_t rs_rcm[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rcm: 位置によらない応手の履歴 [色][1 手前の相手の手からのずれ][自分の形][相手の形]
@@ -154,10 +154,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (has_flex4(b, me)) return SCORE_WIN - ply - 2;
     int op_threat = has_flex4(b, op);
 
-    // 置換表
+    // 置換表 (案 EW: singular の確かめの読み (excl >= 0) は置換表を読み書きしない。読まない手は excl)
+    int excl = ply < MAX_PLY ? c->excl[ply] : -1;
     int ttmove = -1, tthit = 0, ttv = 0, ttflag = 0;
     TTData e = {0};
-    if (tt_probe(b->hash, &e)) {
+    if (excl < 0 && tt_probe(b->hash, &e)) {
         tthit = 1;
         ttmove = e.move;
         ttv = value_from_tt(e.value, ply);
@@ -181,7 +182,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
     if (!is_pv && ply > 0 && alpha > -SCORE_WIN_MIN && beta < SCORE_WIN_MIN) {
         // S4: VCF での見切り (評価が alpha よりずっと下なら、四の静止探索だけで判断する)
-        if (sp.rs_raz && eval + sp.rs_raz * (depth + RSU) / RSU < alpha) {
+        if (sp.rs_raz && (!sp.rs_razd || depth < sp.rs_razd) && eval + sp.rs_raz * (depth + RSU) / RSU < alpha) {   // rs_razd: 浅い所 (depth < rs_razd) だけ (Rapfi の形)
             rs_stat[3]++;
             return ns_ql(c, alpha, alpha + 1, ply, RS_QL, 0, 0);
         }
@@ -195,7 +196,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
     // S7: パス (null move)。評価が beta 以上で相手に脅威がなければ、1 手パスして浅く読んでも beta 以上なら切る。
     // 続けてのパスはしない。自分が四を続けている筋では使わない
-    if (sp.rs_nm && !is_pv && ply > 0 && !op_threat && depth >= sp.rs_nmd * RSU && eval >= beta && beta > -SCORE_WIN_MIN && beta < SCORE_WIN_MIN &&
+    if (sp.rs_nm && excl < 0 && !is_pv && ply > 0 && !op_threat && depth >= sp.rs_nmd * RSU && eval >= beta && beta > -SCORE_WIN_MIN && beta < SCORE_WIN_MIN &&
         !rs_nmp[c->id][ply - 1] && ply + 1 < MAX_PLY) {
         int nd0 = depth - RSU - sp.rs_nm - depth / 4;
         c->natt[ply] = 0;
@@ -318,12 +319,25 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     for (int i = 0; i < n; i++) {
         pick_move(list, i, n);
         int q = list[i].pos;
+        if (q == excl) continue;
         int a4 = b->pat4[me][q], d4 = b->pat4[op][q];
         int four = a4 >= P4_BLOCK4, three = a4 >= P4_FLEX3 && a4 <= P4_FLEX3_2X;
         int defend = d4 >= P4_FLEX3;   // 相手の三・四の点をふさぐ
         int trivial = a4 < P4_FLEX2 && d4 < P4_FLEX2;
+        // 案 EV: 静かな手でも、打った後にもう 1 手打てたら VCF がある手 (VCF の脅し、λ2) は攻めの手とみなす。
+        // 調べるのは止め三以上 (rs_l2p) を作る手だけ (新しい四の点を作らない手は VCF の脅しにほぼならない)。
+        // 三・四と同じく手数の枝刈りと削りから外し (rs_l2m のビット 1・2)、rs_l2x だけ延長する。VCF を調べた局面数はノードに足す
+        int l2 = 0;
+        if (sp.rs_l2 && !four && !three && a4 >= sp.rs_l2p && !op_threat && depth >= sp.rs_l2d * RSU && ply > 0 &&
+            !(restricted(b, me) && board_is_forbidden(b, q))) {
+            long n0 = g_tz_extra_nodes;
+            l2 = tz_probe_extra(b, me, q, sp.rs_l2n);
+            c->nodes += (g_tz_extra_nodes - n0) * sp.rs_l2c / 100;
+            if (l2) rs_stat[8]++;
+        }
         // S3: 手数の枝刈り (勝ち筋が残っている間だけ。四は残す)
-        if (searched > 0 && best > -SCORE_WIN_MIN && !four) {
+        if (searched > 0 && best > -SCORE_WIN_MIN && !four && !(l2 && (sp.rs_l2m & 1))) {
+            if (searched >= mcp_lim && sp.rs_l2 && (sp.rs_l2m & 1)) { rs_stat[4]++; continue; }   // 案 EV: 後ろの VCF の脅しを残すため 1 手ずつ見る
             if (searched >= mcp_lim) {
                 // ここから先の四でない手はすべて読まない (searched と best は減らない)。残りを四だけに詰めて、
                 // 残りの手を 1 手ずつ選び直す手間 (手の数の 2 乗) をなくす。読む手と順番は同じ
@@ -375,6 +389,28 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // 案 EF: 種を rs_seedt 点以上増やす静かな手 (次に両取りを作れる準備の手) は rs_seedx だけ延長する
         if (seedon && sp.rs_seedx && !four && !three && list[i].seed >= sp.rs_seedt && sp.rs_seedx > ext &&
             2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_seedx;
+        if (l2 && sp.rs_l2x > ext && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_l2x;
+        // 案 EW: singular 延長 (置換表の手のほかが、置換表の値より少し下の窓にも届かなければ、その手だけが良い = 延長)。
+        // 届いた場合: 窓が beta 以上なら複数の手で切れる (multi-cut) として返し、置換表の値が beta 以上ならこの手を少し浅く読む
+        if (sp.rs_se && q == ttmove && excl < 0 && ply > 0 && ply < MAX_PLY && depth >= sp.rs_se * RSU && tthit &&
+            (ttflag == TT_LOWER || ttflag == TT_EXACT) && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN && e.depth >= depth - sp.rs_sete) {
+            int sbeta = ttv - sp.rs_sem * depth / RSU;
+            int sd = depth * sp.rs_sed / 100;
+            c->excl[ply] = q;
+            int sv = rs_pvs(c, sbeta - 1, sbeta, sd, ply, 0, cut);
+            c->excl[ply] = -1;
+            if (c->stop) return 0;
+            c->natt[ply] = four ? 2 : three ? 1 : 0, c->mvty[ply] = four ? 3 : three ? 2 : defend ? 1 : 0;
+            if (sv < sbeta) {
+                rs_stat[9]++;
+                int se = (!is_pv && sv < sbeta - sp.rs_sedm) ? sp.rs_sex2 : sp.rs_sex;
+                if (se > ext && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = se;
+            } else if (sp.rs_semc && sbeta >= beta) {
+                return sbeta;
+            } else if (ttv >= beta) {
+                ext -= sp.rs_seneg;
+            }
+        }
         int nd = depth - RSU + ext, v;
 
         // S2: 手ごとの削り (最初の手以外、根では 3 手目から)
@@ -415,13 +451,16 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (sr < -RSU) sr = -RSU;
                 r -= sr;
             }
+            // 案 EU: 非対称の削り。根の側の静かな手は rs_asym/4 手多く削り、相手の静かな手は同じだけ少なく削る
+            // (自分の構想は狭く、相手の準備の手は広く読む。負けの多くは相手の静かな積み上げを見落とすことから来る、16.27)
+            if (sp.rs_asym && !four && !three && !defend) r += (ply & 1 ? -1 : 1) * sp.rs_asym * RSU / 4;
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
             // 案 EL: 受けの手を削らない扱いは、相手のその点の形が rs_tdef 以上の時だけ (既定 P4_FLEX3 = 今まで通り。Rapfi は受けの手も削る、10.12)
             // 攻めの手 (三・四) と受けの手、相手の活三がある節点の手は削らない (rs_tact: 1 = 全部、2 = 相手の活三の節点だけ)
             // (rs_tact=3: 三・四・受けの手だけ削らない。相手の活三への遠い受けは削る)
-            if (((sp.rs_tact & 1 && (three || four || d4 >= sp.rs_tdef)) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) && !(tbad && (sp.rs_tredm & 2))) r = 0;
+            if (((sp.rs_tact & 1 && (three || four || d4 >= sp.rs_tdef || (l2 && (sp.rs_l2m & 2)))) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) && !(tbad && (sp.rs_tredm & 2))) r = 0;
             if (r > 0) rs_stat[5]++;
         }
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
@@ -433,6 +472,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4]) {
                 probe = 1;
                 ev = evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
+                // 案 ER: 揺れる葉の延長。打った後に三以上を作れる点が両方合わせて rs_vol 点以上ある「揺れる」局面は、
+                // 静的評価が当てにならないので、葉で止めずに 1 手読む (rs_volpv = 1 なら PV の上だけ)
+                if (sp.rs_vol && (is_pv || !sp.rs_volpv) && 2 * (ply + 1) < sp.ext_limit * c->root_depth) {
+                    int vc = 0;
+                    for (int k = P4_FLEX3; k < P4_FIVE; k++) vc += ls.p4cnt[op][k] + ls.p4cnt[me][k];
+                    if (vc >= sp.rs_vol) probe = 0, nd = RSU;
+                }
             }
         }
         if (probe) {
@@ -473,7 +519,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     }
     if (searched == 0) {
         // 読める手がない (全部禁じ手か、受けがない)
-        best = op_threat ? -(SCORE_WIN - ply - 3) : sev;
+        best = excl >= 0 ? alpha : op_threat ? -(SCORE_WIN - ply - 3) : sev;
     } else if (bestmove >= 0 && best >= beta) {
         // 履歴: 切った手を上げ、その前に読んで切れなかった手を下げる
         int bonus = dp * dp * 32 + 16;
@@ -517,6 +563,6 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
     }
     int flag = best >= beta ? TT_LOWER : (best > alpha0 ? TT_EXACT : TT_UPPER);
-    tt_store(b->hash, best, bestmove, depth, flag, ply);
+    if (excl < 0) tt_store(b->hash, best, bestmove, depth, flag, ply);
     return best;
 }

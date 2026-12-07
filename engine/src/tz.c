@@ -178,13 +178,17 @@ static void remember(CacheEntry *e, uint64_t key, int result, const int16_t *lin
     if (n) memcpy(e->line, line, sizeof(int16_t) * n);
 }
 
+_Thread_local long g_tz_extra_nodes;   // tz_probe_extra が調べた VCF の局面数 (案 EV のノードの勘定用)
+
 int tz_probe_extra(Board *b, int att, int extra, long max_nodes) {
     uint64_t h;
+    g_tz_extra_nodes++;
     int g = fvcf_extra_gate(b, att, extra, &h);
     if (g < 0) {
         board_move_color(b, extra, att);
         TzZone z;
         int ok = tz_gate(b, att) && tz_probe_att(b, att, max_nodes, &z);
+        g_tz_extra_nodes += 10;
         board_undo(b);
         return ok;
     }
@@ -210,6 +214,7 @@ int tz_probe_extra(Board *b, int att, int extra, long max_nodes) {
     S->st.solves++;
     TssResult tr;
     fvcf_extra_solve(b, att, extra, 30, max_nodes, &tr);
+    g_tz_extra_nodes += tr.nodes;
     if (!tr.win) {
         remember(e, key, C_NONE, NULL, 0);
         return 0;
