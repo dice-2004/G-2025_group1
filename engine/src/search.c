@@ -288,6 +288,11 @@ static inline int evaluate_sums(const Board *b, int me, const int32_t *vsum, con
     int osc = w->opp_scale;
     if (w->opp_early && b->nmoves < w->early_n)   // 案 BO: 序盤の相手側の割合 (opp_smooth = 1 なら石の数に沿ってなめらかに戻す)
         osc = w->opp_smooth ? w->opp_early + (w->opp_scale - w->opp_early) * b->nmoves / w->early_n : w->opp_early;
+    if (w->opp_late && b->nmoves >= w->late_n) {
+        // 案 DE: 終盤 (石が late_n 個以上) は相手側の割合を、20 石かけて opp_late へ寄せる
+        int t = b->nmoves - w->late_n;
+        osc = w->opp_scale + (w->opp_late - w->opp_scale) * (t < 20 ? t : 20) / 20;
+    }
     long va = vsum[me], vo = (long)vsum[op] * osc / 64, v = va - vo;
     if (w->tens) {
         long f = (va + vo - w->tens_s0) * w->tens / w->tens_s0;   // /64
@@ -799,6 +804,8 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "opp_early")) g_eval_params.opp_early = (int)v;
     else if (!strcmp(name, "early_n")) g_eval_params.early_n = (int)v;
     else if (!strcmp(name, "opp_smooth")) g_eval_params.opp_smooth = (int)v;
+    else if (!strcmp(name, "opp_late")) g_eval_params.opp_late = (int)v;
+    else if (!strcmp(name, "late_n")) g_eval_params.late_n = (int)v;
     else if (!strcmp(name, "tens")) g_eval_params.tens = (int)v;
     else if (!strcmp(name, "tens_s0")) g_eval_params.tens_s0 = (int)v;
     else if (!strcmp(name, "bmv_me")) g_eval_params.bmv_me = (int)v;

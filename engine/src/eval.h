@@ -42,7 +42,8 @@ typedef struct {
     int line[P_COUNT];          // 線パターンごと
     int combo[P4_COUNT];        // Pattern4 ごとの加点
     int opp_scale;              // 相手側の和に掛ける割合 (/64)
-    int opp_early, early_n, opp_smooth;     // 案 BO: 盤の石が early_n 個未満の間は相手側の割合を opp_early にする (0 = 使わない。手で決める値で学習しない)
+    int opp_early, early_n, opp_smooth;
+    int opp_late, late_n;       // 案 DE: 石が late_n 個以上で相手側の割合を opp_late へ寄せる (0 = 使わない。手で決める値)     // 案 BO: 盤の石が early_n 個未満の間は相手側の割合を opp_early にする (0 = 使わない。手で決める値で学習しない)
     int tempo;                  // 手番の加点
     // 脅威の加点 [手番が黒=0/白=1][手番側=0/相手側=1][脅威の種類 THREAT_*]。空点の形の数 (Board.p4cnt) から O(1) で出す
     int threat[2][2][THREAT_COUNT];
