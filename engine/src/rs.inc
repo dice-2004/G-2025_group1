@@ -415,6 +415,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (sr < -RSU) sr = -RSU;
                 r -= sr;
             }
+            // 案 EU: 非対称の削り。根の側の静かな手は rs_asym/4 手多く削り、相手の静かな手は同じだけ少なく削る
+            // (自分の構想は狭く、相手の準備の手は広く読む。負けの多くは相手の静かな積み上げを見落とすことから来る、16.27)
+            if (sp.rs_asym && !four && !three && !defend) r += (ply & 1 ? -1 : 1) * sp.rs_asym * RSU / 4;
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
