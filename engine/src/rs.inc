@@ -418,9 +418,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
+            // 案 EL: 受けの手を削らない扱いは、相手のその点の形が rs_tdef 以上の時だけ (既定 P4_FLEX3 = 今まで通り。Rapfi は受けの手も削る、10.12)
             // 攻めの手 (三・四) と受けの手、相手の活三がある節点の手は削らない (rs_tact: 1 = 全部、2 = 相手の活三の節点だけ)
             // (rs_tact=3: 三・四・受けの手だけ削らない。相手の活三への遠い受けは削る)
-            if (((sp.rs_tact & 1 && (three || four || defend)) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) && !(tbad && (sp.rs_tredm & 2))) r = 0;
+            if (((sp.rs_tact & 1 && (three || four || d4 >= sp.rs_tdef)) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) && !(tbad && (sp.rs_tredm & 2))) r = 0;
             if (r > 0) rs_stat[5]++;
         }
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
