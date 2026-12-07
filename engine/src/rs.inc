@@ -224,7 +224,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int pty = ply > 0 ? c->mvty[ply - 1] : 4, fty = ply > 1 ? c->mvty[ply - 2] : 4;
     if (sp.rs_rcm && prev >= 0)
         for (int i = 0; i < n; i++)
-            if (list[i].pos != ttmove) list[i].score += RS_RCM(list[i].pos) * sp.rs_rcm / 4096;
+            if (list[i].pos != ttmove) list[i].score += RS_RCM(list[i].pos) * (c->id && sp.rs_hrcm ? sp.rs_hrcm : sp.rs_rcm) / 4096;
     int lastown0 = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     int m3 = b->nmoves >= 3 ? b->moves[b->nmoves - 3] : -1, m4 = b->nmoves >= 4 ? b->moves[b->nmoves - 4] : -1;
     if (sp.rs_rf3 && m3 >= 0)
@@ -235,7 +235,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (list[i].pos != ttmove) list[i].score += RS_RF4(list[i].pos) * sp.rs_rf4 / 4096;
     if (sp.rs_rfu && lastown0 >= 0)
         for (int i = 0; i < n; i++)
-            if (list[i].pos != ttmove) list[i].score += RS_RFU(list[i].pos) * sp.rs_rfu / 4096;
+            if (list[i].pos != ttmove) list[i].score += RS_RFU(list[i].pos) * (c->id && sp.rs_hrcm ? sp.rs_hrcm : sp.rs_rfu) / 4096;   // 案 CH: 補助スレッドは表の重み rs_hrcm
     if (sp.rs_rvit && lastown0 >= 0) {
         // 案 CD: 敵の急所は我が急所。自分がパスしたら相手が自分の前の手 (lastown0) に応じる点を、相手の応手の表 (BA) で見積もり、その点を先に読む
         for (int i = 0; i < n; i++)
@@ -348,7 +348,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int r = 0;
         if (sp.rs_lmr && depth >= 2 * RSU && searched >= 1 + (ply == 0)) {
             float base = rs_lmr_tab[dp < 63 ? dp : 63][searched < 63 ? searched + 1 : 63];
-            r = (int)(base * sp.rs_lmr * RSU / 200);
+            r = (int)(base * ((c->id & 1) && sp.rs_hlmr ? sp.rs_hlmr : sp.rs_lmr) * RSU / 200);   // 案 CH: 奇数番の補助スレッドは削りの強さ rs_hlmr
             if (ttpv) r -= RSU / 2 * sp.rs_rpv / 100;
             if (cut) r += RSU / 2 * sp.rs_rcut / 100;
             if (!improving) r += RSU / 4;

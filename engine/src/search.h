@@ -33,6 +33,8 @@ typedef struct {
 void search_set_tt_size(int mb);   // 置換表の大きさ (既定 32MB)
 void search_set_threads(int n);    // 探索のスレッド数 (Lazy SMP、既定 1)
 void search_new_game(void);        // 履歴をクリア (置換表は残す)
+void search_warm_tables(const Board *b0);
+void search_warm_reset(void);   // 新しい対局で、次の思考の前に表を温め直す   // 案 CL: 対局のはじめに位置によらない履歴の表を温める (rs_warm)
 void search_warmup(void);          // 対局の前に呼ぶ: 表を確保して全ページに触れておく (最初の数手を遅くしない)
 void search_clear_tt(void);        // 置換表をクリア (ルール・評価の重みが変わったとき)
 void search_root(Board *b, const SearchLimits *lim, SearchResult *res);
