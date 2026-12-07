@@ -59,6 +59,8 @@ static inline int rs_off(int q, int prev) { return (sp.rs_rfold ? rs_offtab_f : 
 static int16_t rs_rfu[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
 static int16_t rs_rf3[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf3: 3 手前 (相手の前の手) からのずれ
 static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 手前 (自分の前の前の手) からのずれ
+// 案 DK: 盤が込み合ってから (石が rs_qlp 個以上) だけ、葉で近くの四の静止探索を rs_qlq 手まで読む (0 = 使わない)
+#define RS_QL (sp.rs_qlp && b->nmoves >= sp.rs_qlp ? sp.rs_qlq : sp.rs_ql)
 #define RS_COL (sp.rs_rcol ? 1 : me)   // 案 BQ: 黒白で表を共有する
 #define RS_SH (sp.rs_rshare & 1 ? 0 : c->id)   // 案 BI: 位置によらない履歴をスレッド間で共有
 #define RS_SHC (sp.rs_rshare & 2 ? 0 : c->id)  // 案 BI: 位置つきの応手の履歴も共有
@@ -117,7 +119,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     // 葉: 近くの四の静止探索 (相手の五は止めてから)
     if (depth <= 0 && !b->p4cnt[op][P4_FIVE]) {
         rs_stat[1]++;
-        return ns_ql(c, alpha, beta, ply, sp.rs_ql, 0, 0);
+        return ns_ql(c, alpha, beta, ply, RS_QL, 0, 0);
     }
     c->nodes++;
     rs_stat[0]++;
@@ -181,7 +183,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // S4: VCF での見切り (評価が alpha よりずっと下なら、四の静止探索だけで判断する)
         if (sp.rs_raz && eval + sp.rs_raz * (depth + RSU) / RSU < alpha) {
             rs_stat[3]++;
-            return ns_ql(c, alpha, alpha + 1, ply, sp.rs_ql, 0, 0);
+            return ns_ql(c, alpha, alpha + 1, ply, RS_QL, 0, 0);
         }
         // S4: 子の見切り (評価が beta より十分上なら読まずに返す。自分が四を続けている筋は除く)
         int chain4 = ply >= 4 && c->natt[ply - 2] == 2 && c->natt[ply - 4] == 2;
@@ -208,7 +210,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
     // S6: PV で置換表の手がなければ少し浅く
     if (sp.rs_iir && is_pv && ply > 0 && ttmove < 0 && depth > 2 * RSU) depth -= sp.rs_iir;
-    if (depth <= 0) return ns_ql(c, alpha, beta, ply, sp.rs_ql, 0, 0);
+    if (depth <= 0) return ns_ql(c, alpha, beta, ply, RS_QL, 0, 0);
     dp = depth / RSU;
 
     Move list[MAX_MOVES];
@@ -386,7 +388,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
         // 削り r は nd が 1 手以上ある時だけ付くので、子が葉になるのは nd <= 0 の時だけ
         int probe = 0, ev = 0;
-        if (nd <= 0 && !sp.rs_ql && !sp.no_leaf_probe && !g_eval_params.cont && a4 < P4_BLOCK4 && ply + 1 < MAX_PLY - 2 && b->nmoves + 1 < b->size * b->size) {
+        if (nd <= 0 && !RS_QL && !sp.no_leaf_probe && !g_eval_params.cont && a4 < P4_BLOCK4 && ply + 1 < MAX_PLY - 2 && b->nmoves + 1 < b->size * b->size) {
             BoardSums ls;
             board_probe_sums(b, q, me, &ls);
             if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4]) {
