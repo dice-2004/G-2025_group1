@@ -63,6 +63,7 @@ typedef struct {
     // 一手の値 (案 V): 和は全部の空点の可能性を同じ重さで数えるが、実際に打てるのは 1 点だけ。手番側の最大の空点の値 × bmv_me/64 を足し、
     // 相手の最大の空点の値 × bmv_op/64 を引く (0 = 使わない)
     int bmv_me, bmv_op;
+    int cont, cont_th;          // 案 DJ: 自分も相手も pat4 が cont_th 以上の空点 (取り合いの点) の数 × cont を手番側に足す (0 = 使わない。手で決める値)
     int race_own[EVAL_RACE_LEVELS], race_opp[EVAL_RACE_LEVELS];
 } EvalParams;
 

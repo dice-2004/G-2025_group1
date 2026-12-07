@@ -1,0 +1,102 @@
+[
+ {
+  "name": "g_line",
+  "start": 1000,
+  "c": 60,
+  "lo": 500,
+  "hi": 1600,
+  "members": {
+   "line2": 0,
+   "line3": 0,
+   "line4": 4,
+   "line5": 12,
+   "line6": 38,
+   "line7": 0,
+   "line8": 265
+  }
+ },
+ {
+  "name": "g_combo",
+  "start": 1000,
+  "c": 60,
+  "lo": 500,
+  "hi": 1600,
+  "members": {
+   "combo0": 7,
+   "combo1": 7,
+   "combo2": 0,
+   "combo3": 0,
+   "combo4": 44,
+   "combo5": 88,
+   "combo6": 197,
+   "combo7": 299,
+   "combo8": 0,
+   "combo9": 423,
+   "combo10": 2143
+  }
+ },
+ {
+  "name": "g_thr_me",
+  "start": 1000,
+  "c": 80,
+  "lo": 300,
+  "hi": 2000,
+  "members": {
+   "threat000": 576,
+   "threat001": 195,
+   "threat002": 358,
+   "threat003": -52,
+   "threat004": 11,
+   "threat005": 23,
+   "threat006": 230,
+   "threat007": 404,
+   "threat100": 238,
+   "threat101": 432,
+   "threat102": 403,
+   "threat103": -12,
+   "threat104": 25,
+   "threat105": 141,
+   "threat106": 263,
+   "threat107": 424
+  }
+ },
+ {
+  "name": "g_thr_op",
+  "start": 1000,
+  "c": 80,
+  "lo": 300,
+  "hi": 2000,
+  "members": {
+   "threat010": 59,
+   "threat011": -46,
+   "threat012": -88,
+   "threat013": 29,
+   "threat014": -185,
+   "threat015": -69,
+   "threat016": -47,
+   "threat017": -15,
+   "threat110": 79,
+   "threat111": 274,
+   "threat112": -189,
+   "threat113": -22,
+   "threat114": -113,
+   "threat115": -68,
+   "threat116": 37,
+   "threat117": -64
+  }
+ },
+ {
+  "name": "opp_scale",
+  "start": 49,
+  "c": 2,
+  "lo": 32,
+  "hi": 72
+ },
+ {
+  "name": "tempo",
+  "start": -144,
+  "c": 25,
+  "lo": -600,
+  "hi": 200
+ }
+]

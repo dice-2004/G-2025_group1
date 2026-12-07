@@ -52,7 +52,12 @@ def info_of(theta, spec, sign=None, delta=None):
         if sign is not None:
             v += sign * p["c"] * delta[p["name"]]
         v = min(p.get("hi", 1e9), max(p.get("lo", -1e9), v))
-        out["p_" + p["name"]] = str(int(round(v)))
+        if "members" in p:
+            # まとめた倍率 (/1000): 各重みを 元の値 × 倍率 で渡す (案 DG: 少数の倍率だけを動かす)
+            for m, base in p["members"].items():
+                out["p_" + m] = str(int(round(base * v / 1000)))
+        else:
+            out["p_" + p["name"]] = str(int(round(v)))
     return out
 
 
@@ -78,6 +83,7 @@ def main():
     ap.add_argument("--fixed", nargs="*", default=[], help="動かさないが毎回渡す INFO (key=value)")
     ap.add_argument("--log", help="反復ごとの記録 (jsonl)")
     ap.add_argument("--show", action="store_true")
+    ap.add_argument("--batch", type=int, default=1, help="1 反復で同じずらし方のまま打つ開局の数 (各開局 θ+ と θ- で 1 局ずつ。同じノード数の対局は結果が決まるので、雑音は開局の選び方だけ)")
     args = ap.parse_args()
 
     st = load_state(args.state, args.params)
@@ -95,7 +101,7 @@ def main():
     opp = match.resolve_engine(args.opp, reg)
     fixed = dict(kv.split("=", 1) for kv in args.fixed)
     openings = match.load_openings(args.openings, 3, 1)
-    margs = argparse.Namespace(rule=args.rule, check=7, tc=args.tc, time_factor=3.0, time_margin=1.0, protocol_log=False)
+    margs = argparse.Namespace(rule=args.rule, check=7, tc=args.tc, time_factor=3.0, time_margin=1.0, protocol_log=False, match_ms=0)
     lock = threading.Lock()
     rng = random.Random(st["iter"] * 7919 + int(time.time()))
     logf = open(args.log, "a") if args.log else None
@@ -107,17 +113,17 @@ def main():
                 return
             theta = dict(st["theta"])
             delta = {p["name"]: rng.choice((-1, 1)) for p in spec}
-            op = rng.choice(openings)
-            color = rng.choice((BLACK, WHITE))
-        res = []
-        for sign in (1, -1):
-            me = {"name": "g2%+d" % sign, "cmd": args.engine, "cwd": HERE,
-                  "info": dict(fixed, **info_of(theta, spec, sign, delta))}
-            b, w = (me, opp) if color == BLACK else (opp, me)
-            rec = match.play_game(b, w, op, margs, 0)
-            res.append(score(rec, color) if rec.get("reason") != "start-error" else None)
-        if None in res:
-            return
+            games = [(rng.choice(openings), rng.choice((BLACK, WHITE))) for _ in range(args.batch)]
+        res = [0.0, 0.0]
+        for op, color in games:
+            for k, sign in enumerate((1, -1)):
+                me = {"name": "g2%+d" % sign, "cmd": args.engine, "cwd": HERE,
+                      "info": dict(fixed, **info_of(theta, spec, sign, delta))}
+                b, w = (me, opp) if color == BLACK else (opp, me)
+                rec = match.play_game(b, w, op, margs, 0)
+                if rec.get("reason") == "start-error":
+                    return
+                res[k] += score(rec, color) / args.batch
         r = res[0] - res[1]
         with lock:
             for p in spec:
@@ -125,7 +131,7 @@ def main():
                 v = st["theta"][n] + args.R * p["c"] * r * delta[n]
                 st["theta"][n] = min(p.get("hi", 1e9), max(p.get("lo", -1e9), v))
             st["iter"] += 1
-            st["games"] += 2
+            st["games"] += 2 * args.batch
             st["sum_r"] += r
             st["plus"] += res[0]
             st["minus"] += res[1]
