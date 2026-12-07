@@ -415,7 +415,7 @@ static struct {
     int smp_pick;       // 1 = 補助スレッドの結果 (勝ちの読み切り・より深い反復) も使う
     int smp_par;        // 1 = 複数スレッドのとき、ルートの詰み探索 (df-pn・ts) の間も補助スレッドに αβ を読ませる
     // 探索の組み直し (rs.inc、THINKING_LOG 14 章)
-    int rs, rs_ql, rs_c5, rs_lmr, rs_rpv, rs_rcut, rs_r4, rs_r3, rs_rh, rs_mcp, rs_ma, rs_mb, rs_triv, rs_fut, rs_raz, rs_hist, rs_iir, rs_aimp, rs_ttext, rs_root, rs_ext3, rs_ext4, rs_tact, rs_nm, rs_nmd, rs_fu, rs_rpol, rs_rcm, rs_rhc, rs_rfu, rs_rf3, rs_rf4, rs_hp, rs_hpd, rs_rshare, rs_rage, rs_rctx, rs_rfold, rs_tred, rs_tredm, rs_rcol, rs_rkill, rs_lz, rs_lzr, rs_lzq, rs_rvit, rs_e3s, rs_e3m, rs_only, rs_onlyt, rs_hlmr, rs_hrcm, rs_warm, rs_qlp, rs_qlq, rs_seed, rs_seedd, rs_seedr, rs_seedm, rs_seedx, rs_seedt, rs_loc, rs_locd, rs_tdef, rs_vol, rs_volpv, rs_asym, rs_l2, rs_l2d, rs_l2n, rs_l2c, rs_l2m, rs_l2x, rs_l2p, rs_razd, soft_early, early_ply;
+    int rs, rs_ql, rs_c5, rs_lmr, rs_rpv, rs_rcut, rs_r4, rs_r3, rs_rh, rs_mcp, rs_ma, rs_mb, rs_triv, rs_fut, rs_raz, rs_hist, rs_iir, rs_aimp, rs_ttext, rs_root, rs_ext3, rs_ext4, rs_tact, rs_nm, rs_nmd, rs_fu, rs_rpol, rs_rcm, rs_rhc, rs_rfu, rs_rf3, rs_rf4, rs_hp, rs_hpd, rs_rshare, rs_rage, rs_rctx, rs_rfold, rs_tred, rs_tredm, rs_rcol, rs_rkill, rs_lz, rs_lzr, rs_lzq, rs_rvit, rs_e3s, rs_e3m, rs_only, rs_onlyt, rs_hlmr, rs_hrcm, rs_warm, rs_qlp, rs_qlq, rs_seed, rs_seedd, rs_seedr, rs_seedm, rs_seedx, rs_seedt, rs_loc, rs_locd, rs_tdef, rs_vol, rs_volpv, rs_asym, rs_l2, rs_l2d, rs_l2n, rs_l2c, rs_l2m, rs_l2x, rs_l2p, rs_razd, rs_se, rs_sete, rs_sem, rs_sed, rs_sedm, rs_sex, rs_sex2, rs_semc, rs_seneg, soft_early, early_ply;
     int smp_solver;     // 1 = 複数スレッドのとき、最後のスレッドを詰み専用にする (自分の VCT を長く調べ、主スレッドの最善手の後の相手の VCT を確かめ続ける)
     int solver_own;     // 詰み専用スレッドが自分の VCT に使う時間 (上限時間の %)
     int solver_ms;      // 最善手の確かめの最初の時間 (ms)。確かめられなければ倍にする
@@ -477,7 +477,7 @@ static struct {
     .l3x = 0, .l3x_depth = 3, .l3x_min = 1, .l3x_top = 4, .l3x_ext = 1, .l3x_w = 1 << 20,
     .qfit = 0, .qfit_depth = 3, .qkeep = 0, .qkeep_min = 0, .qpot = 0, .qpot_depth = 3, .qpot_w = 1000, .qpot_tact = 99, .probcut = 0, .pc_depth = 5, .pc_margin = 300, .pc_red = 3, .pc_moves = 3, .def_scale = 52, .lmr_tact = 0, .ttfirst = 1, .tfut = 0, .tfut_margin = 600,
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
-    .rs = 1, .rs_ql = 0, .rs_c5 = 0, .rs_lmr = 100, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 4096, .rs_mcp = 1, .rs_ma = 6, .rs_mb = 10, .rs_triv = 0, .rs_fut = 500, .rs_raz = 0, .rs_hist = 4096, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0, .rs_ext3 = 4, .rs_ext4 = 0, .rs_tact = 1, .rs_nm = 0, .rs_nmd = 3, .rs_fu = 0, .rs_rpol = 0, .rs_rcm = 4096, .rs_rhc = 0, .rs_rfu = 4096, .rs_rf3 = 0, .rs_rf4 = 0, .rs_hp = 0, .rs_hpd = 3, .rs_rshare = 0, .rs_rage = 0, .rs_rctx = 0, .rs_rfold = 0, .rs_tred = 0, .rs_tredm = 3, .rs_rcol = 0, .rs_rkill = 0, .rs_lz = 0, .rs_lzr = 2, .rs_lzq = 0, .rs_rvit = 0, .rs_e3s = -1, .rs_e3m = -1, .rs_only = 0, .rs_onlyt = 1000, .rs_hlmr = 0, .rs_hrcm = 0, .rs_warm = 0, .rs_qlp = 0, .rs_qlq = 4, .rs_seed = 0, .rs_seedd = 2, .rs_seedr = 0, .rs_seedm = 0, .rs_seedx = 0, .rs_seedt = 3, .rs_loc = 0, .rs_locd = 3, .rs_tdef = 5, .rs_vol = 0, .rs_volpv = 1, .rs_asym = 0, .rs_l2 = 0, .rs_l2d = 2, .rs_l2n = 300, .rs_l2c = 100, .rs_l2m = 3, .rs_l2x = 0, .rs_l2p = 2, .rs_razd = 0, .soft_early = 0, .early_ply = 30,
+    .rs = 1, .rs_ql = 0, .rs_c5 = 0, .rs_lmr = 100, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 4096, .rs_mcp = 1, .rs_ma = 6, .rs_mb = 10, .rs_triv = 0, .rs_fut = 500, .rs_raz = 0, .rs_hist = 4096, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0, .rs_ext3 = 4, .rs_ext4 = 0, .rs_tact = 1, .rs_nm = 0, .rs_nmd = 3, .rs_fu = 0, .rs_rpol = 0, .rs_rcm = 4096, .rs_rhc = 0, .rs_rfu = 4096, .rs_rf3 = 0, .rs_rf4 = 0, .rs_hp = 0, .rs_hpd = 3, .rs_rshare = 0, .rs_rage = 0, .rs_rctx = 0, .rs_rfold = 0, .rs_tred = 0, .rs_tredm = 3, .rs_rcol = 0, .rs_rkill = 0, .rs_lz = 0, .rs_lzr = 2, .rs_lzq = 0, .rs_rvit = 0, .rs_e3s = -1, .rs_e3m = -1, .rs_only = 0, .rs_onlyt = 1000, .rs_hlmr = 0, .rs_hrcm = 0, .rs_warm = 0, .rs_qlp = 0, .rs_qlq = 4, .rs_seed = 0, .rs_seedd = 2, .rs_seedr = 0, .rs_seedm = 0, .rs_seedx = 0, .rs_seedt = 3, .rs_loc = 0, .rs_locd = 3, .rs_tdef = 5, .rs_vol = 0, .rs_volpv = 1, .rs_asym = 0, .rs_l2 = 0, .rs_l2d = 2, .rs_l2n = 300, .rs_l2c = 100, .rs_l2m = 3, .rs_l2x = 0, .rs_l2p = 2, .rs_razd = 0, .rs_se = 0, .rs_sete = 8, .rs_sem = 1, .rs_sed = 45, .rs_sedm = 25, .rs_sex = 4, .rs_sex2 = 8, .rs_semc = 1, .rs_seneg = 4, .soft_early = 0, .early_ply = 30,
     .smp_pick = 1, .smp_solver = 0, .solver_own = 40, .solver_ms = 20, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
     .ns = 0, .ns_c3 = 4, .ns_c4 = 4, .ns_lk = 120, .ns_lmin = 2, .ns_r4 = 4, .ns_r3 = 4, .ns_rpv = 4, .ns_rimp = 2, .ns_rh = 0,
     .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0, .ns_qd = 0, .qs4 = 0, .ns_ql = 0, .ns_qlfull = 1, .ns_mt = 0, .ns_mtk = 100, .ns_root = 0,
@@ -618,6 +618,15 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "rs_l2x")) sp.rs_l2x = (int)v;
     else if (!strcmp(name, "rs_l2p")) sp.rs_l2p = (int)v;
     else if (!strcmp(name, "rs_razd")) sp.rs_razd = (int)v;
+    else if (!strcmp(name, "rs_se")) sp.rs_se = (int)v;
+    else if (!strcmp(name, "rs_sete")) sp.rs_sete = (int)v;
+    else if (!strcmp(name, "rs_sem")) sp.rs_sem = (int)v;
+    else if (!strcmp(name, "rs_sed")) sp.rs_sed = (int)v;
+    else if (!strcmp(name, "rs_sedm")) sp.rs_sedm = (int)v;
+    else if (!strcmp(name, "rs_sex")) sp.rs_sex = (int)v;
+    else if (!strcmp(name, "rs_sex2")) sp.rs_sex2 = (int)v;
+    else if (!strcmp(name, "rs_semc")) sp.rs_semc = (int)v;
+    else if (!strcmp(name, "rs_seneg")) sp.rs_seneg = (int)v;
     else if (!strcmp(name, "rs_qlq")) sp.rs_qlq = (int)v;
     else if (!strcmp(name, "dfpn_hinit")) g_dfpn_hinit = (int)v;
     else if (!strcmp(name, "soft_early")) sp.soft_early = (int)v;

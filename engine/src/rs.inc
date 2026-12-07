@@ -154,10 +154,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (has_flex4(b, me)) return SCORE_WIN - ply - 2;
     int op_threat = has_flex4(b, op);
 
-    // 置換表
+    // 置換表 (案 EW: singular の確かめの読み (excl >= 0) は置換表を読み書きしない。読まない手は excl)
+    int excl = ply < MAX_PLY ? c->excl[ply] : -1;
     int ttmove = -1, tthit = 0, ttv = 0, ttflag = 0;
     TTData e = {0};
-    if (tt_probe(b->hash, &e)) {
+    if (excl < 0 && tt_probe(b->hash, &e)) {
         tthit = 1;
         ttmove = e.move;
         ttv = value_from_tt(e.value, ply);
@@ -195,7 +196,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
     // S7: パス (null move)。評価が beta 以上で相手に脅威がなければ、1 手パスして浅く読んでも beta 以上なら切る。
     // 続けてのパスはしない。自分が四を続けている筋では使わない
-    if (sp.rs_nm && !is_pv && ply > 0 && !op_threat && depth >= sp.rs_nmd * RSU && eval >= beta && beta > -SCORE_WIN_MIN && beta < SCORE_WIN_MIN &&
+    if (sp.rs_nm && excl < 0 && !is_pv && ply > 0 && !op_threat && depth >= sp.rs_nmd * RSU && eval >= beta && beta > -SCORE_WIN_MIN && beta < SCORE_WIN_MIN &&
         !rs_nmp[c->id][ply - 1] && ply + 1 < MAX_PLY) {
         int nd0 = depth - RSU - sp.rs_nm - depth / 4;
         c->natt[ply] = 0;
@@ -318,6 +319,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     for (int i = 0; i < n; i++) {
         pick_move(list, i, n);
         int q = list[i].pos;
+        if (q == excl) continue;
         int a4 = b->pat4[me][q], d4 = b->pat4[op][q];
         int four = a4 >= P4_BLOCK4, three = a4 >= P4_FLEX3 && a4 <= P4_FLEX3_2X;
         int defend = d4 >= P4_FLEX3;   // 相手の三・四の点をふさぐ
@@ -388,6 +390,27 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (seedon && sp.rs_seedx && !four && !three && list[i].seed >= sp.rs_seedt && sp.rs_seedx > ext &&
             2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_seedx;
         if (l2 && sp.rs_l2x > ext && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_l2x;
+        // 案 EW: singular 延長 (置換表の手のほかが、置換表の値より少し下の窓にも届かなければ、その手だけが良い = 延長)。
+        // 届いた場合: 窓が beta 以上なら複数の手で切れる (multi-cut) として返し、置換表の値が beta 以上ならこの手を少し浅く読む
+        if (sp.rs_se && q == ttmove && excl < 0 && ply > 0 && ply < MAX_PLY && depth >= sp.rs_se * RSU && tthit &&
+            (ttflag == TT_LOWER || ttflag == TT_EXACT) && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN && e.depth >= depth - sp.rs_sete) {
+            int sbeta = ttv - sp.rs_sem * depth / RSU;
+            int sd = depth * sp.rs_sed / 100;
+            c->excl[ply] = q;
+            int sv = rs_pvs(c, sbeta - 1, sbeta, sd, ply, 0, cut);
+            c->excl[ply] = -1;
+            if (c->stop) return 0;
+            c->natt[ply] = four ? 2 : three ? 1 : 0, c->mvty[ply] = four ? 3 : three ? 2 : defend ? 1 : 0;
+            if (sv < sbeta) {
+                rs_stat[9]++;
+                int se = (!is_pv && sv < sbeta - sp.rs_sedm) ? sp.rs_sex2 : sp.rs_sex;
+                if (se > ext && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = se;
+            } else if (sp.rs_semc && sbeta >= beta) {
+                return sbeta;
+            } else if (ttv >= beta) {
+                ext -= sp.rs_seneg;
+            }
+        }
         int nd = depth - RSU + ext, v;
 
         // S2: 手ごとの削り (最初の手以外、根では 3 手目から)
@@ -496,7 +519,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     }
     if (searched == 0) {
         // 読める手がない (全部禁じ手か、受けがない)
-        best = op_threat ? -(SCORE_WIN - ply - 3) : sev;
+        best = excl >= 0 ? alpha : op_threat ? -(SCORE_WIN - ply - 3) : sev;
     } else if (bestmove >= 0 && best >= beta) {
         // 履歴: 切った手を上げ、その前に読んで切れなかった手を下げる
         int bonus = dp * dp * 32 + 16;
@@ -540,6 +563,6 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
     }
     int flag = best >= beta ? TT_LOWER : (best > alpha0 ? TT_EXACT : TT_UPPER);
-    tt_store(b->hash, best, bestmove, depth, flag, ply);
+    if (excl < 0) tt_store(b->hash, best, bestmove, depth, flag, ply);
     return best;
 }
