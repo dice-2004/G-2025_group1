@@ -131,41 +131,104 @@ static void rs_fast_init(void) {
     for (int c = BLACK; c <= WHITE; c++)
         for (int i = 0; i < PIDX_COUNT; i++) rs_defv[c][i] = (int16_t)(g_cell_value[c][i] * DEF_SCALE / 64);
 }
-// gen_moves (mode 0、tzon 0) + rs_pvs の履歴の足し込みと同じ手・同じ点。*top = 最初の最大の点の手の番号。b->nmoves >= 2 のこと
-static int rs_gen_fast(Ctx *c, Move *out, int me, int op, int op_threat, int ttmove, int ply, int prev, int lastown0, int *top) {
-    const Board *b = c->b;
-    int x0, x1, y0, y1;
-    board_area(b, 2, &x0, &x1, &y0, &y1);
+// gen_moves (mode 0、tzon 0) + rs_pvs の履歴の足し込みと同じ手・同じ点。*top = 最初の最大の点の手の番号。b->nmoves >= 2 のこと。
+// 手番の色と相手の活三の有無ごとに別の繰り返しにし (表の番地が定数になる)、大きな rs_pvs に埋め込まない (レジスタが足りずに読み直しが増えるため)
+typedef struct {
+    const int *hist;
+    const int16_t *cm;
+    const uint8_t *o1, *o2;
+    const int16_t (*rc)[P4_COUNT][P4_COUNT], (*rf)[P4_COUNT][P4_COUNT];
+    int16_t *gidx;      // [マス] この生成での手の番号 (置換表の手・killer の加点を繰り返しの後で足すため)
+    int ttmove, k0, k1, y0, y1;
+} RsGenArg;
+static _Thread_local int16_t rs_gidx[NCELL];
+static inline __attribute__((always_inline)) int rs_gen_body(const Board *b, Move *out, const RsGenArg *g, int me, int op, int op_threat, int *top) {
     const int16_t *vme = g_cell_value[me], *dop = rs_defv[op];
     const uint16_t *pim = b->pidx[me], *pio = b->pidx[op];
     const uint8_t *p4m = b->pat4[me], *p4o = b->pat4[op];
-    const int *hist = c->history[me];
-    const int k0 = ply < MAX_PLY ? c->killer[ply][0] : -2, k1 = ply < MAX_PLY ? c->killer[ply][1] : -2;
-    const int16_t *cm = sp.rs_hist ? rs_cmh[RS_SHC][prev] : rs_zero_row;
-    const uint8_t *offt = sp.rs_rfold ? rs_offtab_f : rs_offtab;
-    const uint8_t *o1 = offt + NCELL - prev, *o2 = offt + NCELL - lastown0;
-    const int16_t (*rc)[P4_COUNT][P4_COUNT] = sp.rs_rcm ? rs_rcm[RS_SH][RS_COL] : rs_zero_tab;
-    const int16_t (*rf)[P4_COUNT][P4_COUNT] = sp.rs_rfu ? rs_rfu[RS_SH][RS_COL] : rs_zero_tab;
+    const int *hist = g->hist;
+    const int16_t *cm = g->cm;
+    const uint8_t *o1 = g->o1, *o2 = g->o2;
+    const int16_t (*rc)[P4_COUNT][P4_COUNT] = g->rc, (*rf)[P4_COUNT][P4_COUNT] = g->rf;
+    int16_t *gidx = g->gidx;
     int n = 0, bs = 0, bi = 0;
-    for (int y = y0; y <= y1; y++) {
+    // 相手の活三の節点で読むのは、自分の四の点と相手の四の点 (blocks_threat。ここでは五の点はない) だけ。
+    // その点の数は集計 p4cnt で分かり、四の点は必ず石から 2 マス以内 (候補の行ビットに入る) なので、全部見つけたら走査を打ち切る
+    int left = 0;
+    if (op_threat)
+        for (int k = P4_BLOCK4; k < P4_COUNT; k++) left += b->p4cnt[me][k] + b->p4cnt[op][k];
+    for (int y = g->y0; y <= g->y1; y++) {
         const int q0 = to_pos(0, y);
         for (uint32_t row = board_cand_row(b, y); row; row &= row - 1) {   // 空いていて 2 マス以内に石のあるマス (左から順)
             const int q = q0 + __builtin_ctz(row);
             const int a = p4m[q], d = p4o[q];
-            if (op_threat && a < P4_BLOCK4 && !blocks_threat(b, op, q)) continue;
+            if (op_threat) {
+                if (a < P4_BLOCK4 && d < P4_BLOCK4) continue;
+                left -= (a >= P4_BLOCK4) + (d >= P4_BLOCK4);
+            }
             const int v = vme[pim[q]] + dop[pio[q]];
-            int s = v * 16 + hist[q] / 64 + cm[q] + rc[o1[q]][a][d] + rf[o2[q]][a][d];
-            if (q == ttmove) s += 1 << 28;
-            else if (q == k0 || q == k1) s += 1 << 12;
+            const int s = v * 16 + hist[q] / 64 + cm[q] + rc[o1[q]][a][d] + rf[o2[q]][a][d];
             out[n].pos = q;
             out[n].score = s;
             out[n].value = v;
+            gidx[q] = (int16_t)n;
             if (n == 0 || s > bs) bs = s, bi = n;
             n++;
+            if (op_threat && left <= 0) goto done;
+        }
+    }
+done:
+    // 置換表の手 (+2^28) と killer (+2^12、置換表の手でないもの) の加点を足し、最初の最大の手を直す。
+    // 加点のない手の最大は加点前の最大 (bs, bi) 以下で、bi が加点の手ならその手が加点後に必ず上回るので、
+    // 候補は「bi (加点の手でなければ)」と加点の手だけ。同じ点なら番号の小さい方 (pick_move と同じ)
+    if (n) {
+        int jb[3], nb = 0;
+        const int tg[3] = {g->ttmove, g->k0, g->k1};
+        for (int t = 0; t < 3; t++) {
+            const int x = tg[t];
+            if (x < 0 || x >= NCELL || (t > 0 && x == g->ttmove)) continue;
+            const int j = gidx[x];
+            if (j >= n || out[j].pos != x) continue;
+            out[j].score += t == 0 ? 1 << 28 : 1 << 12;
+            jb[nb++] = j;
+        }
+        if (nb) {
+            int hit = 0;
+            for (int t = 0; t < nb; t++) hit |= jb[t] == bi;
+            int bj = hit ? -1 : bi, bv = hit ? 0 : bs;
+            for (int t = 0; t < nb; t++) {
+                const int j = jb[t], v = out[j].score;
+                if (bj < 0 || v > bv || (v == bv && j < bj)) bj = j, bv = v;
+            }
+            bi = bj;
         }
     }
     *top = bi;
     return n;
+}
+static __attribute__((noinline)) int rs_gen_b0(const Board *b, Move *out, const RsGenArg *g, int *top) { return rs_gen_body(b, out, g, BLACK, WHITE, 0, top); }
+static __attribute__((noinline)) int rs_gen_b1(const Board *b, Move *out, const RsGenArg *g, int *top) { return rs_gen_body(b, out, g, BLACK, WHITE, 1, top); }
+static __attribute__((noinline)) int rs_gen_w0(const Board *b, Move *out, const RsGenArg *g, int *top) { return rs_gen_body(b, out, g, WHITE, BLACK, 0, top); }
+static __attribute__((noinline)) int rs_gen_w1(const Board *b, Move *out, const RsGenArg *g, int *top) { return rs_gen_body(b, out, g, WHITE, BLACK, 1, top); }
+static int rs_gen_fast(Ctx *c, Move *out, int me, int op, int op_threat, int ttmove, int ply, int prev, int lastown0, int *top) {
+    const Board *b = c->b;
+    RsGenArg g;
+    int x0, x1;
+    board_area(b, 2, &x0, &x1, &g.y0, &g.y1);
+    g.hist = c->history[me];
+    g.gidx = rs_gidx;
+    g.ttmove = ttmove;
+    g.k0 = ply < MAX_PLY ? c->killer[ply][0] : -2;
+    g.k1 = ply < MAX_PLY ? c->killer[ply][1] : -2;
+    g.cm = sp.rs_hist ? rs_cmh[RS_SHC][prev] : rs_zero_row;
+    const uint8_t *offt = sp.rs_rfold ? rs_offtab_f : rs_offtab;
+    g.o1 = offt + NCELL - prev;
+    g.o2 = offt + NCELL - lastown0;
+    g.rc = sp.rs_rcm ? rs_rcm[RS_SH][RS_COL] : rs_zero_tab;
+    g.rf = sp.rs_rfu ? rs_rfu[RS_SH][RS_COL] : rs_zero_tab;
+    (void)op;
+    if (me == BLACK) return op_threat ? rs_gen_b1(b, out, &g, top) : rs_gen_b0(b, out, &g, top);
+    return op_threat ? rs_gen_w1(b, out, &g, top) : rs_gen_w0(b, out, &g, top);
 }
 
 static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, int cut) {

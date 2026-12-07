@@ -203,11 +203,9 @@ void board_probe_sums(const Board *b, int p, int color, BoardSums *out) {
     for (int d = 0; d < 4; d++) {
         int off = DIR_OFFSET[d], w = PIDX_W[d], lp = g_line_pos[d][p];
         uint64_t lw = b->line[d][g_line_id[d][p]] | (uint64_t)color << (2 * lp);   // 置いた後の直線
-        for (int k = -5; k <= 5; k++) {
-            if (!k) continue;
-            int q = p + k * off;
-            if (b->cell[q] != EMPTY) continue;
-            uint8_t np2 = g_pattern2[line_key(lw, lp + k)];
+        for (uint64_t e = ~(lw | lw >> 1) & g_line_win[lp]; e; e &= e - 1) {   // ±5 の空点 (put_stone と同じ)
+            int j = __builtin_ctzll(e) >> 1, q = p + (j - lp) * off;
+            uint8_t np2 = g_pattern2[line_key(lw, j)];
             const uint8_t *pb = b->pat[BLACK][q], *pw = b->pat[WHITE][q];
             int nb = np2 & 15, nw = np2 >> 4;
             if (nb != pb[d]) {

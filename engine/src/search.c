@@ -1075,6 +1075,7 @@ static int gen_ok(Ctx *c, int q, int me, int op, int op_threat, int mode) {
 // i 番目以降で最も点の高い手を i 番目に持ってくる (枝刈りで早く打ち切ることが多いので全部は並べない)
 static inline void pick_move(Move *m, int i, int n) {
     int bi = i, bs = m[i].score;
+#pragma GCC unroll 4
     for (int j = i + 1; j < n; j++)
         if (m[j].score > bs) bs = m[j].score, bi = j;
     if (bi != i) { Move t = m[i]; m[i] = m[bi]; m[bi] = t; }
