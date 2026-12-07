@@ -245,14 +245,14 @@ static void remove_stone(Board *b, int p) {
     for (int d = 0; d < 4; d++) b->line[d][g_line_id[d][p]] &= ~(3ull << (2 * g_line_pos[d][p]));
     int mark = b->undo_mark[b->nmoves];
     for (int i = b->nundo - 1; i >= mark; i--) {
-        const BoardUndo *u = &b->undo[i];
-        int q = u->qd >> 2;
-        (&b->pat[BLACK][0][0])[u->qd] = u->pb;
-        (&b->pat[WHITE][0][0])[u->qd] = u->pw;
-        b->pidx[BLACK][q] = u->ib;
-        b->pidx[WHITE][q] = u->iw;
-        b->pat4[BLACK][q] = g_p4_table[u->ib];   // pat4 は常に g_p4_table[pidx] (refresh_cell / refresh_dir と同じ)
-        b->pat4[WHITE][q] = g_p4_table[u->iw];
+        const BoardUndo u = b->undo[i];   // (先に局所に写す。1 バイトの書き込みの後に記録を読み直さないため)
+        const int qd = u.qd, q = qd >> 2;
+        (&b->pat[BLACK][0][0])[qd] = u.pb;
+        (&b->pat[WHITE][0][0])[qd] = u.pw;
+        b->pidx[BLACK][q] = u.ib;
+        b->pidx[WHITE][q] = u.iw;
+        b->pat4[BLACK][q] = g_p4_table[u.ib];   // pat4 は常に g_p4_table[pidx] (refresh_cell / refresh_dir と同じ)
+        b->pat4[WHITE][q] = g_p4_table[u.iw];
     }
     b->nundo = mark;
     const BoardSums *sv = &b->sums_before[b->nmoves];
