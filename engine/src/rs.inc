@@ -122,8 +122,12 @@ static int16_t rs_defv[3][PIDX_COUNT];   // g_cell_value[c][i] * def_scale / 64 
 static const int16_t rs_zero_row[NCELL];
 static const int16_t rs_zero_tab[82][P4_COUNT][P4_COUNT];
 static int rs_fast_on;
+// 葉の近道を広げる (止めの手の後の葉・相手に活四の点が残る葉も盤を動かさずに評価する。17 章)。評価が盤そのものを見る設定では使わない
+static int rs_p5_on;
 // 探索の始め (search_root_main) に呼ぶ。設定と評価の表が変わっていてもここで作り直す
 static void rs_fast_init(void) {
+    const EvalParams *w = &g_eval_params;
+    rs_p5_on = sp.rs_fast && !sp.no_leaf_probe && !sp.rs_ql && !sp.rs_qlp && !w->cont && !w->opp_early && !w->opp_late && !(w->bmv_me | w->bmv_op);
     rs_fast_on = sp.rs_fast && sp.def_scale >= 0 && sp.def_scale <= 64 && !sp.policy && !sp.ohist && !sp.okill && !sp.ph && !sp.def_line && !sp.keep4 &&
                  (sp.rs_hist == 0 || sp.rs_hist == 4096) && (sp.rs_rcm == 0 || sp.rs_rcm == 4096) && (sp.rs_rfu == 0 || sp.rs_rfu == 4096) && !sp.rs_hrcm &&
                  !sp.rs_rctx && !sp.rs_rf3 && !sp.rs_rf4 && !sp.rs_rvit && !sp.rs_lz && !sp.rs_rkill && !sp.rs_fu && !sp.rs_seed && !sp.rs_seedr && !sp.rs_seedx;
@@ -260,9 +264,24 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int q = find_unique_cell(b, op, P4_FIVE);
         if (!legal(b, me, q)) return -(SCORE_WIN - ply - 1);
         if (ply < MAX_PLY) c->natt[ply] = 0, c->seval[ply] = ply ? -c->seval[ply - 1] : 0;
-        board_move(b, q);
-        int v = -rs_pvs(c, -beta, -alpha, depth - sp.rs_c5, ply + 1, is_pv, !cut && !is_pv);
-        board_undo(b);
+        int v, probed = 0;
+        // 速さ (17 章): 止めた後が葉 (子は ns_ql で評価を返すだけ) なら、盤を動かさずに止めた後の集計から同じ値を求める
+        // (読むのと同じ値・同じノード数)。止めた側に五の点ができる時と、禁じ手のある側に活四の点がある時は動かして読む
+        if (rs_p5_on && depth - sp.rs_c5 <= 0 && ply + 1 < MAX_PLY - 2 && b->nmoves + 1 < b->size * b->size) {
+            BoardSums ls;
+            board_probe_sums(b, q, me, &ls);
+            int f4 = ls.p4cnt[op][P4_FLEX4];
+            if (!ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FIVE] && !(f4 && restricted(b, op))) {
+                int ev = f4 ? SCORE_WIN - (ply + 1) - 2 : evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
+                v = -leaf_call(c, -beta, -alpha, ply + 1, ev);
+                probed = 1;
+            }
+        }
+        if (!probed) {
+            board_move(b, q);
+            v = -rs_pvs(c, -beta, -alpha, depth - sp.rs_c5, ply + 1, is_pv, !cut && !is_pv);
+            board_undo(b);
+        }
         if (is_pv && !c->stop) {
             c->pv[ply][0] = q;
             memcpy(&c->pv[ply][1], c->pv[ply + 1], sizeof(int) * c->pvlen[ply + 1]);
@@ -592,7 +611,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (nd <= 0 && !RS_QL && !sp.no_leaf_probe && !g_eval_params.cont && a4 < P4_BLOCK4 && ply + 1 < MAX_PLY - 2 && b->nmoves + 1 < b->size * b->size) {
             BoardSums ls;
             board_probe_sums(b, q, me, &ls);
-            if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4]) {
+            if (rs_p5_on && !ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && ls.p4cnt[op][P4_FLEX4] && !restricted(b, op)) {
+                // 速さ (17 章): 子の手番 (相手) に活四の点が残る葉。子は ns_ql で勝ちの値を返すだけなので、同じ値を盤を動かさずに返す
+                probe = 1;
+                ev = SCORE_WIN - (ply + 1) - 2;
+            } else if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4]) {
                 probe = 1;
                 ev = evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
                 // 案 ER: 揺れる葉の延長。打った後に三以上を作れる点が両方合わせて rs_vol 点以上ある「揺れる」局面は、
