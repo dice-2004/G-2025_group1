@@ -146,6 +146,8 @@ ap.add_argument("--rapfi-nodes", type=int, default=20000)
 ap.add_argument("--cache", default=os.path.join(HERE, "..", "cache", "rapfi_labels.tsv"))
 ap.add_argument("--fixed", default="0,1", help="調整しない線パターンの番号 (既定 DEAD, OL)")
 ap.add_argument("--fix-tempo", action="store_true")
+ap.add_argument("--ply-min", type=int, default=0, help="この石の数以上の局面だけ使う (案 DF: 中盤に寄せた合わせ直し)")
+ap.add_argument("--ply-max", type=int, default=999, help="この石の数以下の局面だけ使う")
 ap.add_argument("--labeler", default="rapfi", choices=["rapfi", "g2"], help="g2 = G2 自身の探索の値を正解にする (案 AD。キャッシュは別にする)")
 ap.add_argument("--g2-ms", type=int, default=1000)
 ap.add_argument("--label-k", type=float, default=300.0, help="ラベルの値を勝つ確率に直す尺度")
@@ -154,6 +156,8 @@ a = ap.parse_args()
 LABELER, G2_MS, RAPFI_K = a.labeler, a.g2_ms, a.label_k
 
 gid, ply, y, fm, fo, movestr = load(a.games, a.rule)
+sel = (ply >= a.ply_min) & (ply <= a.ply_max)
+gid, ply, y, fm, fo = gid[sel], ply[sel], y[sel], fm[sel], fo[sel]
 if a.rapfi:
     keep, t = rapfi_targets(gid, ply, movestr, a.rapfi, a.rapfi_nodes, a.cache)
     gid, y, fm, fo = gid[keep], 2 * t - 1, fm[keep], fo[keep]

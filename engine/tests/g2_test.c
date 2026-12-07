@@ -166,6 +166,7 @@ static int speed(Rule rule, int depth, int threads) {
         search_new_game();
         SearchLimits lim = {0};
         lim.max_depth = depth;
+        if (getenv("G2_NODES")) lim.max_nodes = atol(getenv("G2_NODES")), lim.max_depth = 60;   // 決まったノード数で届いた深さを見る
         SearchResult r;
         double t0 = now_sec();
         search_root(&b, &lim, &r);

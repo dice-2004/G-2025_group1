@@ -36,6 +36,7 @@ int think_move(Board *b, const ThinkLimits *lim) {
         if (lim->verbose) fprintf(stderr, "move %d,%d (book)\n", pos_x(bm), pos_y(bm));
         return bm;
     }
+    search_warm_tables(b);   // 案 CL (rs_warm、既定 0 = しない)
     SearchLimits sl = {0};
     plan_time(b, lim, &sl);
     sl.max_depth = lim->max_depth;

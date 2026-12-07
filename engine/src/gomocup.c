@@ -37,6 +37,7 @@ static void new_game(void) {
     ensure_tables();
     board_init(&board, size, &rule);
     search_new_game();
+    search_warm_reset();
 }
 
 // ルールや評価の表が変わっていたら表と盤を作り直す。
