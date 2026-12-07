@@ -325,6 +325,19 @@ static inline int evaluate_sums(const Board *b, int me, const int32_t *vsum, con
         }
         v += (long)mm * w->bmv_me / 64 - (long)mo * w->bmv_op / 64;
     }
+    if (w->cont) {
+        // 案 DJ: 取り合いの点。自分も相手も「二つの線の形が重なる点」(pat4 が cont_th 以上) は、先に打った方が両方の得をする。
+        // 手番側はその点を先に取れるので、点の数 × cont を足す (盤を見るので、葉の近道 (盤を動かさない評価) は使わない)
+        int cnt = 0, th4 = w->cont_th ? w->cont_th : P4_FLEX2_2X;
+        int x0, x1, y0, y1;
+        board_area(b, 2, &x0, &x1, &y0, &y1);
+        for (int y = y0; y <= y1; y++) {
+            int q = to_pos(x0, y);
+            for (int x = x0; x <= x1; x++, q++)
+                if (b->cell[q] == EMPTY && b->pat4[me][q] >= th4 && b->pat4[op][q] >= th4) cnt++;
+        }
+        v += cnt * w->cont;
+    }
     const int (*th)[THREAT_COUNT] = w->threat[me == BLACK ? 0 : 1];
     int bm = eval_threat_bits(p4cnt[me]), bo = eval_threat_bits(p4cnt[op]);
     for (int k = 0; k < THREAT_COUNT; k++) {
@@ -809,6 +822,8 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "tens")) g_eval_params.tens = (int)v;
     else if (!strcmp(name, "tens_s0")) g_eval_params.tens_s0 = (int)v;
     else if (!strcmp(name, "bmv_me")) g_eval_params.bmv_me = (int)v;
+    else if (!strcmp(name, "cont")) g_eval_params.cont = (int)v;
+    else if (!strcmp(name, "cont_th")) g_eval_params.cont_th = (int)v;
     else if (!strcmp(name, "bmv_op")) g_eval_params.bmv_op = (int)v;
     else if (!strcmp(name, "cross")) g_eval_params.cross = (int)v;
     else if (!strcmp(name, "tempo")) g_eval_params.tempo = (int)v;
