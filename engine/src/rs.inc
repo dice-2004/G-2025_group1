@@ -147,15 +147,12 @@ typedef struct {
 } RsGenArg;
 static _Thread_local int16_t rs_gidx[NCELL];
 static inline __attribute__((always_inline)) int rs_gen_body(const Board *b, Move *out, const RsGenArg *g, int me, int op, int op_threat, int *top) {
-    const int16_t *vme = g_cell_value[me], *dop = rs_defv[op];
-    const uint16_t *pim = b->pidx[me], *pio = b->pidx[op];
-    const uint8_t *p4m = b->pat4[me], *p4o = b->pat4[op];
     const int *hist = g->hist;
     const int16_t *cm = g->cm;
     const uint8_t *o1 = g->o1, *o2 = g->o2;
     const int16_t (*rc)[P4_COUNT][P4_COUNT] = g->rc, (*rf)[P4_COUNT][P4_COUNT] = g->rf;
     int16_t *gidx = g->gidx;
-    int n = 0, bs = 0, bi = 0;
+    int n = 0, bs = INT_MIN, bi = 0;   // (点は INT_MIN より大きいので、最初の手で必ず入れ替わる)
     // 相手の活三の節点で読むのは、自分の四の点と相手の四の点 (blocks_threat。ここでは五の点はない) だけ。
     // その点の数は集計 p4cnt で分かり、四の点は必ず石から 2 マス以内 (候補の行ビットに入る) なので、全部見つけたら走査を打ち切る
     int left = 0;
@@ -165,18 +162,18 @@ static inline __attribute__((always_inline)) int rs_gen_body(const Board *b, Mov
         const int q0 = to_pos(0, y);
         for (uint32_t row = board_cand_row(b, y); row; row &= row - 1) {   // 空いていて 2 マス以内に石のあるマス (左から順)
             const int q = q0 + __builtin_ctz(row);
-            const int a = p4m[q], d = p4o[q];
+            const int a = b->pat4[me][q], d = b->pat4[op][q];   // (盤の中の表は b からの定数の番地で読む。ポインタを増やすとレジスタが足りない)
             if (op_threat) {
                 if (a < P4_BLOCK4 && d < P4_BLOCK4) continue;
                 left -= (a >= P4_BLOCK4) + (d >= P4_BLOCK4);
             }
-            const int v = vme[pim[q]] + dop[pio[q]];
+            const int v = g_cell_value[me][b->pidx[me][q]] + rs_defv[op][b->pidx[op][q]];
             const int s = v * 16 + hist[q] / 64 + cm[q] + rc[o1[q]][a][d] + rf[o2[q]][a][d];
             out[n].pos = q;
             out[n].score = s;
             out[n].value = v;
             gidx[q] = (int16_t)n;
-            if (n == 0 || s > bs) bs = s, bi = n;
+            if (s > bs) bs = s, bi = n;
             n++;
             if (op_threat && left <= 0) goto done;
         }
