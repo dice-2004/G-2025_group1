@@ -57,12 +57,9 @@ static inline void refresh_dir(Board *b, int q, int d, uint32_t key) {
     uint8_t nb = np2 & 15, nw = np2 >> 4;
     if (nb == pb[d] && nw == pw[d]) return;
     BoardUndo *u = &b->undo[b->nundo++];
-    u->q = (uint16_t)q;
-    u->d = (uint8_t)d;
+    u->qd = (uint16_t)(q * 4 + d);
     u->pb = pb[d];
     u->pw = pw[d];
-    u->p4b = b->pat4[BLACK][q];
-    u->p4w = b->pat4[WHITE][q];
     u->ib = b->pidx[BLACK][q];
     u->iw = b->pidx[WHITE][q];
     if (nb != pb[d]) {
@@ -235,12 +232,13 @@ static void remove_stone(Board *b, int p) {
     int mark = b->undo_mark[b->nmoves];
     for (int i = b->nundo - 1; i >= mark; i--) {
         const BoardUndo *u = &b->undo[i];
-        b->pat[BLACK][u->q][u->d] = u->pb;
-        b->pat[WHITE][u->q][u->d] = u->pw;
-        b->pidx[BLACK][u->q] = u->ib;
-        b->pidx[WHITE][u->q] = u->iw;
-        b->pat4[BLACK][u->q] = u->p4b;
-        b->pat4[WHITE][u->q] = u->p4w;
+        int q = u->qd >> 2;
+        (&b->pat[BLACK][0][0])[u->qd] = u->pb;
+        (&b->pat[WHITE][0][0])[u->qd] = u->pw;
+        b->pidx[BLACK][q] = u->ib;
+        b->pidx[WHITE][q] = u->iw;
+        b->pat4[BLACK][q] = g_p4_table[u->ib];   // pat4 は常に g_p4_table[pidx] (refresh_cell / refresh_dir と同じ)
+        b->pat4[WHITE][q] = g_p4_table[u->iw];
     }
     b->nundo = mark;
     const BoardSums *sv = &b->sums_before[b->nmoves];

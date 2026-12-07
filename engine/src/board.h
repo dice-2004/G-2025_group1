@@ -9,9 +9,9 @@
 
 // 差分更新の取り消し用: 着手で変わった (空点, 方向) の前の値
 typedef struct {
-    uint16_t q;
-    uint8_t d, pb, pw, p4b, p4w, pad;
-    uint16_t ib, iw;    // 前の pidx
+    uint16_t qd;        // q * 4 + d (pat[色] の中の番地)
+    uint8_t pb, pw;     // 前の pat[BLACK][q][d], pat[WHITE][q][d]
+    uint16_t ib, iw;    // 前の pidx (pat4 は g_p4_table[pidx] で戻す)
 } BoardUndo;
 #define BOARD_UNDO_MAX ((MAX_MOVES + 16) * 40)
 
