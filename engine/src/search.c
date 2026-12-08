@@ -6,6 +6,7 @@
 //   相手に達四の点 (活三など) があれば、防ぎ手と自分の四だけ
 // - 手の並べ替え: 置換表の手 → パターン点 (攻め + 守り) + killer + history
 // - 遅い手の深さ削減 (LMR) と浅い所での手数打ち切り (戦術的でない手のみ)
+#define _DEFAULT_SOURCE   // madvise (置換表を大きなページに置く)
 #include "search.h"
 
 #include <pthread.h>
@@ -14,6 +15,9 @@
 #include <limits.h>
 #include <string.h>
 #include <time.h>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 #include "eval.h"
 #include "dfpn.h"
@@ -63,7 +67,20 @@ static void tt_alloc(void) {
     if (tt) return;
     size_t n = 1;
     while (n * 2 * sizeof(TTEntry) * 2 <= (size_t)tt_mb << 20) n *= 2;
-    tt = calloc(n * 2, sizeof(TTEntry));
+    // 2MB の境界に置く (速さ、木は同じ。THINKING_LOG 17.10): バケット (32 バイト) が 64 バイトの行をまたがなくなり、
+    // Linux では大きなページ (2MB) を頼んで、置換表を引くたびのページ表の引き直しを減らす
+    size_t bytes = n * 2 * sizeof(TTEntry);
+    void *p = NULL;
+    if (posix_memalign(&p, (size_t)1 << 21, bytes)) p = NULL;
+    if (p) {
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+        madvise(p, bytes, MADV_HUGEPAGE);
+#endif
+        memset(p, 0, bytes);
+    } else {
+        p = calloc(n * 2, sizeof(TTEntry));
+    }
+    tt = p;
     tt_warm = 0;
     tt_mask = n - 1;
 }
@@ -103,6 +120,10 @@ static int tt_probe(uint64_t key, TTData *out) {
     }
     return 0;
 }
+
+// 子の局面の置換表の行を先に読み始める (速さ、木は同じ。THINKING_LOG 17.10)。子が置換表を引くまでの盤の更新の間に、
+// 主記憶からの読み込みを済ませておく
+static inline void tt_prefetch(uint64_t key) { __builtin_prefetch(&tt[(key & tt_mask) * 2]); }
 
 static _Thread_local int tl_nostore;   // 1 = このスレッドは置換表に書かない (smp_tt = 0 の補助スレッド。原因調べ用)
 static void tt_store(uint64_t key, int value, int move, int depth, int flag, int ply) {
