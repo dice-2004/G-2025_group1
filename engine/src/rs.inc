@@ -519,6 +519,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (list[i].value > vtop) vtop = list[i].value;
 
     int best = -SCORE_INF, bestmove = -1, alpha0 = alpha, searched = 0;
+    int gj_pos[16], gj_dir[16], gj_kind[16], gj_n = 0;   // 案 GJ
 #ifdef G2_RDUMP
     int rd_fc = 3;
 #endif
@@ -561,6 +562,27 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
             if (sp.rs_triv && trivial && depth < sp.rs_triv * RSU) { rs_stat[4]++; continue; }
         }
+        // 案 GJ: 同じ線の脅威の重複を読まない。残り rs_dd 手未満の PV でない節点で、ただの三 (P4_FLEX3) かただの四 (P4_BLOCK4) を作る手は、
+        // 同じ向きの同じ線の 4 マス以内で、もう読んで切れなかった同じ種類の脅威の手があれば読まない
+        // (同じ線に三を作る場所が 2〜3 通りあり、1 つが切れないなら他もまず切れない。浅い所で読む手の大半は三・四・ふさぐ手、16.51)
+        int gj_d = -1;
+        if (sp.rs_dd && depth < sp.rs_dd * RSU && !is_pv && (a4 == P4_FLEX3 || a4 == P4_BLOCK4)) {
+            const int want = a4 == P4_FLEX3 ? P_F3 : P_B4;
+            for (int d = 0; d < 4; d++)
+                if (b->pat[me][q][d] == want) { gj_d = d; break; }
+            if (gj_d >= 0 && searched > 0 && best > -SCORE_WIN_MIN) {
+                int dup = 0;
+                for (int k = 0; k < gj_n && !dup; k++)
+                    dup = gj_dir[k] == gj_d && gj_kind[k] == a4 && g_line_id[gj_d][gj_pos[k]] == g_line_id[gj_d][q] &&
+                          abs((int)g_line_pos[gj_d][gj_pos[k]] - (int)g_line_pos[gj_d][q]) <= 4;
+                if (dup) { rs_stat[4]++; continue; }
+            }
+        }
+        // 案 GF / GI: 浅い節点の候補を脅威の種類で作る。残り rs_tc 手未満の PV でない節点で、1 手目を読んだ後は、
+        // 自分の四・三を作る手と、相手の三・四の点をふさぐ手 (と相手の活三の節点の受け) だけを読む。形の二や静かな手は読まない。
+        // GI: 1 手目が alpha より rs_tcm 以上低かった (この節点は切れそうにない) ときだけ絞る。rs_tcm が大きな負なら GF (いつも絞る)
+        if (sp.rs_tc && searched > 0 && !is_pv && best > -SCORE_WIN_MIN && !four && !three && !defend && !op_threat &&
+            depth < sp.rs_tc * RSU && best < alpha - sp.rs_tcm) { rs_stat[4]++; continue; }
         // 案 GE: 浅い所の絞り込みを節点ごとに。残り rs_gapd 手未満の PV でない節点で、形の点がその節点の候補の最大より rs_gap 以上低い手 (四を除く) は読まない。
         // (16.51: 残り 3 手未満で G2 は節点あたり 4.2〜4.5 手、Rapfi は 1.0〜1.2 手読む。決まった手数で切る代わりに、形の点の差で「この節点の本命から遠い手」を落とす)
         if (sp.rs_gap && searched > 0 && !is_pv && best > -SCORE_WIN_MIN && !four && depth < sp.rs_gapd * RSU && list[i].value < vtop - sp.rs_gap) { rs_stat[4]++; continue; }
@@ -671,6 +693,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
+            // 案 GH: 浅い節点 (残り rs_lf 手未満) では、削る静かな手は葉まで削る (1 手目が切れなかったとき、2 手目以降は静的な評価だけで見て、
+            // alpha を超えたものだけ読み直す。今は削りが「1 手は残す」なので、残り 2 手の節点の手はすべて 1 手の読みになる)
+            if (sp.rs_lf && depth < sp.rs_lf * RSU && !is_pv && !four && (sp.rs_lfa & 2 || (!three && !defend)) && searched >= 1 &&
+                (r > 0 || ((sp.rs_lfa & 1) && depth >= 2 * RSU))) r = nd;   // rs_lfa ビット 2: 三・ふさぐ手も
             // 案 EL: 受けの手を削らない扱いは、相手のその点の形が rs_tdef 以上の時だけ (既定 P4_FLEX3 = 今まで通り。Rapfi は受けの手も削る、10.12)
             // 攻めの手 (三・四) と受けの手、相手の活三がある節点の手は削らない (rs_tact: 1 = 全部、2 = 相手の活三の節点だけ)
             // (rs_tact=3: 三・四・受けの手だけ削らない。相手の活三への遠い受けは削る)
@@ -747,6 +773,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
         }
         if (!four && nq < MAX_MOVES) quiet_tried[nq++] = q;
+        if (gj_d >= 0 && gj_n < 16) gj_pos[gj_n] = q, gj_dir[gj_n] = gj_d, gj_kind[gj_n++] = a4;   // 案 GJ: 読んで切れなかった脅威
     }
     if (searched == 0) {
         // 読める手がない (全部禁じ手か、受けがない)
