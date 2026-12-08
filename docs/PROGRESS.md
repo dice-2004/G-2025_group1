@@ -16,6 +16,12 @@
 | ブラウザ版 | GitHub Pages https://dice-2004.github.io/G-2025_group1/ (claude/dev への push で自動ビルド・確認・公開)。対局データは Google Apps Script の記録先に自動で記録し、`engine/web/fetch_games.py` (環境変数 G2_COLLECTOR_KEY) で読み出す。2026-11-23 時点で 15 局。アーティファクト版は削除済み。[engine/web/README.md](../engine/web/README.md) |
 | 次の目標 | 完成条件 (2026-12-02 決定): 互角の開局集で Rapfi NNUE に黒番・白番それぞれ 50% 超 (サイトの開局ルールなしの白番は記録のみ)。当面は長い持ち時間 (3〜5 秒) の物差しで上げる |
 
+## 2026-12-08 長い勝ちの局面集と、三・四の手も削る本探索 (rs_tact=0) が深い読みで勝つ兆し (設計のスレッド)
+- 19〜31 手の勝ちの局面集 `engine/tests/longwin_renju.txt` (753) と道具 `bench/longwin.py` (時間かノード数で見つけるまでを測る)・`longwin_collect.py`・`longwin_rapfi.py`。今の G2 は 3 秒で 500/753。
+- 表なし Rapfi の部品抜き: 長い勝ちは三・四の手の LMR と手数の刈り込みで見つけている。G2 の rs_tact=0 は局面集 3 秒で 578。
+- 物差し組 a (10 万前後) は 365 対 392 だが、33/40/47/54 万ノード対 rapfi-n300k では 4 本とも上: 534.5 対 481.5 (1128 局、+53、約 2.3σ)。nps は同じ。3 秒の測定を依頼。
+- 案 FA (根で三も削る rs を勝ちの探し `p_ws_pct`・相手の勝ちの確かめ `p_ws_ver` に使う) は浅くても深くても対照以下で不採用 (既定は無効)。THINKING_LOG 16.46。
+
 ## 2026-12-08 速度の下調べのメモ (設計スレッド → 速度のスレッドへ引き継ぎ)
 - 12-07 の gprof: 盤の更新 35%・手の生成と並べ替え 40%・置換表 10%。TT の先読みと TT の手を先に読む (rs) は nps の差が測れず戻した (THINKING_LOG 16.31)。
 - `gen_moves` (search.c) は行ごとのビットで候補を回し、pat4 と g_cell_value の表引きで点を付ける。すでに引き締まっている。
