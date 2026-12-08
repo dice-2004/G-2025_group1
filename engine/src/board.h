@@ -9,9 +9,9 @@
 
 // 差分更新の取り消し用: 着手で変わった (空点, 方向) の前の値
 typedef struct {
-    uint16_t q;
-    uint8_t d, pb, pw, p4b, p4w, pad;
-    uint16_t ib, iw;    // 前の pidx
+    uint16_t qd;        // q * 4 + d (pat[色] の中の番地)
+    uint8_t pb, pw;     // 前の pat[BLACK][q][d], pat[WHITE][q][d]
+    uint16_t ib, iw;    // 前の pidx (pat4 は g_p4_table[pidx] で戻す)
 } BoardUndo;
 #define BOARD_UNDO_MAX ((MAX_MOVES + 16) * 40)
 
@@ -25,6 +25,7 @@ typedef struct {
 #define BOARD_NLINES 64
 extern uint8_t g_line_id[4][NCELL];    // [dir][pos] pos を通る方向 dir の直線の番号
 extern uint8_t g_line_pos[4][NCELL];   // [dir][pos] その直線の中での位置 (+1 方向に 1 ずつ増える)
+extern uint64_t g_line_win[32];        // [直線の中の位置] ±5 (中心を除く) のマスの 2 ビットの下位ビットの印 (空点の取り出し用)
 
 typedef struct {
     int size;
@@ -39,7 +40,7 @@ typedef struct {
     int32_t vsum[3];                // [color] 空点の g_cell_value の和
     int16_t p4cnt[3][P4_COUNT];     // [color][Pattern4] その形になる空点の数
     uint8_t near[NCELL];            // 周囲 5x5 にある石の数 (候補手の範囲)
-    uint32_t nearmask[MAX_SIZE];    // [y] near[] > 0 のマスのビット (x)
+    uint32_t nearmask[MAX_SIZE + 4];   // [y + 2] near[] > 0 のマスのビット (x)。上下 2 行は余白 (着手の 5 行を分岐なしで書くため。読まない)
     uint32_t stonemask[MAX_SIZE];   // [y] 石のあるマスのビット (x)
     int8_t bbox[4];                 // 石のある範囲 x0, x1, y0, y1 (石がなければ x0 = size, x1 = -1)
     int moves[MAX_MOVES];           // 着手履歴
@@ -94,7 +95,7 @@ int board_verify(const Board *b);
 void board_print(const Board *b, FILE *fp);
 
 // y 行の候補の空点 (周囲 5x5 に石があり、空いているマス) のビット
-static inline uint32_t board_cand_row(const Board *b, int y) { return b->nearmask[y] & ~b->stonemask[y]; }
+static inline uint32_t board_cand_row(const Board *b, int y) { return b->nearmask[y + 2] & ~b->stonemask[y]; }
 
 // 石のある範囲を m マス広げて盤内に切った範囲 (石がなければ空の範囲)
 static inline void board_area(const Board *b, int m, int *x0, int *x1, int *y0, int *y1) {

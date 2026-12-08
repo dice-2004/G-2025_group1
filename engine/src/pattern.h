@@ -54,6 +54,16 @@ extern uint8_t g_pattern_table[3][KEY_COUNT];   // [color][key]、color は 1,2 
 static inline int pattern_of(int color, uint32_t key) { return g_pattern_table[color][key]; }
 extern uint8_t g_pattern2[KEY_COUNT];   // [key] 黒のパターン | 白のパターン << 4 (差分更新で 1 回の表引きで済ませる)
 
+// g_pattern2 を左右の半分 (中心の左 5 マス L・右 5 マス R、各 10 ビット) の同値類で畳んだ表 (速さ、THINKING_LOG 17 章)。
+// L の類 = R を全部動かしたときの g_pattern2 の並びが同じもの (R も同様)。連珠で左右とも 62 類なので、表は 62 x 62 = 3.8KB で
+// 1 次キャッシュに入る (1MB の g_pattern2 を引くと、着手のたびに表引きがキャッシュから外れ、ほかの表も追い出していた)。
+// g_pattern2[L | R << 10] == g_pat2c[g_pclsL[L] + g_pclsR[R]] が全部のキーで成り立つ (pattern_init で作り、確かめる)
+extern uint32_t g_pclsL[1024];          // [L] L の類 * 右の類の数
+extern uint16_t g_pclsR[1024];          // [R] R の類
+extern uint8_t g_pat2c[KEY_COUNT];      // 使うのは先頭の (左の類の数) x (右の類の数) だけ
+// t = 直線の並びを (中心の位置 - 5) マス分ずらしたもの (下位 22 ビットが中心の ±5)。g_pattern2[line_key(w, pos)] と同じ値
+static inline uint8_t pattern2_at(uint64_t t) { return g_pat2c[g_pclsL[t & 0x3FF] + g_pclsR[t >> 12 & 0x3FF]]; }
+
 // 線パターンの細かい種類: その形を 1 つ上の形 (活一→活二、活二→活三、活三→達四、止め一→止め二 …) に
 // する空点の数 (上限 7)。同じ活二でも「つながった二 (活三の点 4 つ)」「跳び二 (3 つ)」「大跳び二 (2 つ)」、
 // 活三でも「達四の点が 2 つの三 (_XXX_ の両側が空く)」と「1 つの三 (跳び三など)」を分ける

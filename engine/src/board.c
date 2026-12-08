@@ -51,18 +51,14 @@ static void refresh_cell(Board *b, int q) {
 
 // q の方向 d の線パターンだけを作り直す (石の出入りで変わるのはその方向だけ)。変わらなければ何もしない
 // 石のあるマスのパターンは使わないので更新しない (石を取るときに refresh_cell で作り直す)
-static inline void refresh_dir(Board *b, int q, int d, uint32_t key) {
-    uint8_t np2 = g_pattern2[key];
+static inline __attribute__((always_inline)) void refresh_dir(Board *b, int q, int d, uint8_t np2) {
     uint8_t *pb = b->pat[BLACK][q], *pw = b->pat[WHITE][q];
     uint8_t nb = np2 & 15, nw = np2 >> 4;
     if (nb == pb[d] && nw == pw[d]) return;
     BoardUndo *u = &b->undo[b->nundo++];
-    u->q = (uint16_t)q;
-    u->d = (uint8_t)d;
+    u->qd = (uint16_t)(q * 4 + d);
     u->pb = pb[d];
     u->pw = pw[d];
-    u->p4b = b->pat4[BLACK][q];
-    u->p4w = b->pat4[WHITE][q];
     u->ib = b->pidx[BLACK][q];
     u->iw = b->pidx[WHITE][q];
     if (nb != pb[d]) {
@@ -98,10 +94,17 @@ static inline void add_near(Board *b, int p, int delta) {
 }
 
 uint8_t g_line_id[4][NCELL], g_line_pos[4][NCELL];
+uint64_t g_line_win[32];   // [直線の中の位置 lp] lp±5 (lp を除く) の各マスの 2 ビットの下位ビット
 
 static void line_tables_init(void) {
     static int done;
     if (done) return;
+    for (int lp = 0; lp < 32; lp++) {
+        uint64_t m = 0;
+        for (int j = lp - 5; j <= lp + 5; j++)
+            if (j != lp && j >= 0 && j < 32) m |= 1ull << (2 * j);
+        g_line_win[lp] = m;
+    }
     for (int p = 0; p < NCELL; p++) {
         int gx = p % STRIDE, gy = p / STRIDE;
         g_line_id[0][p] = (uint8_t)gy, g_line_pos[0][p] = (uint8_t)gx;
@@ -146,6 +149,21 @@ void board_init(Board *b, int size, const Rule *rule) {
     }
 }
 
+// p に置いた石が通る方向 d (定数) の直線の、±5 の空点の方向 d のパターンを作り直す。
+// 石のあるマス・盤外のパターンは使わないので更新しない (石を取るときに戻す)。
+// 直線の並びから ±5 の空点だけを取り出してたどる (空点は 2 ビットが 00。マスを 1 つずつ見るより命令が少ない)
+static inline __attribute__((always_inline)) void put_line(Board *b, int p, int color, const int d) {
+    const int off = DIR_OFFSET[d], lp = g_line_pos[d][p];
+    uint64_t *lw = &b->line[d][g_line_id[d][p]];
+    uint64_t w = *lw | (uint64_t)color << (2 * lp);
+    *lw = w;
+    const int base = p - lp * off;
+    for (uint64_t e = ~(w | w >> 1) & g_line_win[lp]; e; e &= e - 1) {
+        int j = __builtin_ctzll(e) >> 1;
+        refresh_dir(b, base + j * off, d, pattern2_at(w >> (2 * (j - 5))));   // = g_pattern2[line_key(w, j)]
+    }
+}
+
 // 色を指定して石を置く/取る (履歴は触らない)
 static void put_stone(Board *b, int p, int color) {
     b->undo_mark[b->nmoves] = b->nundo;
@@ -156,12 +174,9 @@ static void put_stone(Board *b, int p, int color) {
     {
         int x = pos_x(p), y = pos_y(p);
         uint32_t cols = ((0x1Fu << x) >> 2) & ((1u << b->size) - 1);
-        for (int r = 0; r < 5; r++) {
-            int yy = y - 2 + r;
-            if (yy < 0 || yy >= b->size) continue;
-            sv->nearmask[r] = b->nearmask[yy];
-            b->nearmask[yy] |= cols;
-        }
+        uint32_t *nm = &b->nearmask[y];   // y-2..y+2 行 (nearmask は 2 行ずれ。盤外の行にも書くが読まない)
+        memcpy(sv->nearmask, nm, sizeof sv->nearmask);
+        for (int r = 0; r < 5; r++) nm[r] |= cols;
         b->stonemask[y] |= 1u << x;
         if (x < b->bbox[0]) b->bbox[0] = (int8_t)x;
         if (x > b->bbox[1]) b->bbox[1] = (int8_t)x;
@@ -172,17 +187,34 @@ static void put_stone(Board *b, int p, int color) {
     add_near(b, p, +1);
     b->cell[p] = (uint8_t)color;
     b->hash ^= zobrist[color][p];
-    for (int d = 0; d < 4; d++) {
-        int off = DIR_OFFSET[d], lp = g_line_pos[d][p];
-        uint64_t *lw = &b->line[d][g_line_id[d][p]];
-        uint64_t w = *lw | (uint64_t)color << (2 * lp);
-        *lw = w;
-        // 石のあるマス・盤外のパターンは使わないので更新しない (石を取るときに戻す)
-        for (int k = 1; k <= 5; k++) {
-            int q = p + k * off;
-            if (b->cell[q] == EMPTY) refresh_dir(b, q, d, line_key(w, lp + k));
-            q = p - k * off;
-            if (b->cell[q] == EMPTY) refresh_dir(b, q, d, line_key(w, lp - k));
+    // 方向ごとに別の繰り返しにする (方向の差分・pattern_index の重みが定数になり、レジスタも足りる)
+    put_line(b, p, color, 0);
+    put_line(b, p, color, 1);
+    put_line(b, p, color, 2);
+    put_line(b, p, color, 3);
+}
+
+// board_probe_sums の方向 d (定数) の直線の分 (put_line と同じ空点をたどり、集計の差分だけを足す)
+static inline __attribute__((always_inline)) void probe_line(const Board *b, int p, int color, int16_t (*p4)[P4_COUNT], int32_t *vb, int32_t *vw, const int d) {
+    const int off = DIR_OFFSET[d], w = PIDX_W[d], lp = g_line_pos[d][p];
+    const uint64_t lw = b->line[d][g_line_id[d][p]] | (uint64_t)color << (2 * lp);   // 置いた後の直線
+    const int base = p - lp * off;
+    for (uint64_t e = ~(lw | lw >> 1) & g_line_win[lp]; e; e &= e - 1) {   // ±5 の空点 (put_stone と同じ)
+        int j = __builtin_ctzll(e) >> 1, q = base + j * off;
+        uint8_t np2 = pattern2_at(lw >> (2 * (j - 5)));
+        const uint8_t *pb = b->pat[BLACK][q], *pw = b->pat[WHITE][q];
+        int nb = np2 & 15, nw = np2 >> 4;
+        if (nb != pb[d]) {
+            int oi = b->pidx[BLACK][q], idx = oi + (nb - pb[d]) * w;
+            *vb += g_cell_value[BLACK][idx] - g_cell_value[BLACK][oi];
+            p4[BLACK][b->pat4[BLACK][q]]--;
+            p4[BLACK][g_p4_table[idx]]++;
+        }
+        if (nw != pw[d]) {
+            int oi = b->pidx[WHITE][q], idx = oi + (nw - pw[d]) * w;
+            *vw += g_cell_value[WHITE][idx] - g_cell_value[WHITE][oi];
+            p4[WHITE][b->pat4[WHITE][q]]--;
+            p4[WHITE][g_p4_table[idx]]++;
         }
     }
 }
@@ -194,30 +226,12 @@ void board_probe_sums(const Board *b, int p, int color, BoardSums *out) {
         out->vsum[c] -= g_cell_value[c][b->pidx[c][p]];
         out->p4cnt[c][b->pat4[c][p]]--;
     }
-    for (int d = 0; d < 4; d++) {
-        int off = DIR_OFFSET[d], w = PIDX_W[d], lp = g_line_pos[d][p];
-        uint64_t lw = b->line[d][g_line_id[d][p]] | (uint64_t)color << (2 * lp);   // 置いた後の直線
-        for (int k = -5; k <= 5; k++) {
-            if (!k) continue;
-            int q = p + k * off;
-            if (b->cell[q] != EMPTY) continue;
-            uint8_t np2 = g_pattern2[line_key(lw, lp + k)];
-            const uint8_t *pb = b->pat[BLACK][q], *pw = b->pat[WHITE][q];
-            int nb = np2 & 15, nw = np2 >> 4;
-            if (nb != pb[d]) {
-                int oi = b->pidx[BLACK][q], idx = oi + (nb - pb[d]) * w;
-                out->vsum[BLACK] += g_cell_value[BLACK][idx] - g_cell_value[BLACK][oi];
-                out->p4cnt[BLACK][b->pat4[BLACK][q]]--;
-                out->p4cnt[BLACK][g_p4_table[idx]]++;
-            }
-            if (nw != pw[d]) {
-                int oi = b->pidx[WHITE][q], idx = oi + (nw - pw[d]) * w;
-                out->vsum[WHITE] += g_cell_value[WHITE][idx] - g_cell_value[WHITE][oi];
-                out->p4cnt[WHITE][b->pat4[WHITE][q]]--;
-                out->p4cnt[WHITE][g_p4_table[idx]]++;
-            }
-        }
-    }
+    int32_t vb = out->vsum[BLACK], vw = out->vsum[WHITE];
+    probe_line(b, p, color, out->p4cnt, &vb, &vw, 0);
+    probe_line(b, p, color, out->p4cnt, &vb, &vw, 1);
+    probe_line(b, p, color, out->p4cnt, &vb, &vw, 2);
+    probe_line(b, p, color, out->p4cnt, &vb, &vw, 3);
+    out->vsum[BLACK] = vb, out->vsum[WHITE] = vw;
 }
 
 // 直前の put_stone を取り消す (着手は必ず後から順に戻すので、記録した前の値に戻せばよい。
@@ -230,13 +244,14 @@ static void remove_stone(Board *b, int p) {
     for (int d = 0; d < 4; d++) b->line[d][g_line_id[d][p]] &= ~(3ull << (2 * g_line_pos[d][p]));
     int mark = b->undo_mark[b->nmoves];
     for (int i = b->nundo - 1; i >= mark; i--) {
-        const BoardUndo *u = &b->undo[i];
-        b->pat[BLACK][u->q][u->d] = u->pb;
-        b->pat[WHITE][u->q][u->d] = u->pw;
-        b->pidx[BLACK][u->q] = u->ib;
-        b->pidx[WHITE][u->q] = u->iw;
-        b->pat4[BLACK][u->q] = u->p4b;
-        b->pat4[WHITE][u->q] = u->p4w;
+        const BoardUndo u = b->undo[i];   // (先に局所に写す。1 バイトの書き込みの後に記録を読み直さないため)
+        const int qd = u.qd, q = qd >> 2;
+        (&b->pat[BLACK][0][0])[qd] = u.pb;
+        (&b->pat[WHITE][0][0])[qd] = u.pw;
+        b->pidx[BLACK][q] = u.ib;
+        b->pidx[WHITE][q] = u.iw;
+        b->pat4[BLACK][q] = g_p4_table[u.ib];   // pat4 は常に g_p4_table[pidx] (refresh_cell / refresh_dir と同じ)
+        b->pat4[WHITE][q] = g_p4_table[u.iw];
     }
     b->nundo = mark;
     const BoardSums *sv = &b->sums_before[b->nmoves];
@@ -244,10 +259,7 @@ static void remove_stone(Board *b, int p) {
     memcpy(b->p4cnt, sv->p4cnt, sizeof sv->p4cnt);
     memcpy(b->bbox, sv->bbox, sizeof b->bbox);
     int x = pos_x(p), y = pos_y(p);
-    for (int r = 0; r < 5; r++) {
-        int yy = y - 2 + r;
-        if (yy >= 0 && yy < b->size) b->nearmask[yy] = sv->nearmask[r];
-    }
+    memcpy(&b->nearmask[y], sv->nearmask, sizeof sv->nearmask);
     b->stonemask[y] &= ~(1u << x);
 }
 
@@ -367,7 +379,7 @@ int board_verify(const Board *b) {
             if (b->near[q]) nm |= 1u << x;
             if (b->cell[q] == BLACK || b->cell[q] == WHITE) st |= 1u << x;
         }
-        if (nm != b->nearmask[y] || st != b->stonemask[y]) return 0;
+        if (nm != b->nearmask[y + 2] || st != b->stonemask[y]) return 0;
     }
     uint64_t h = 0;
     for (int p = 0; p < NCELL; p++)
