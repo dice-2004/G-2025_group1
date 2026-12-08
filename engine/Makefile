@@ -21,6 +21,13 @@ $(BUILD)/pbrain-g2-tstat: $(CORE) src/gomocup.c $(HDRS)
 
 tstat: $(BUILD)/pbrain-g2-tstat
 
+# 根の手ごとの読みを標準エラーに出す (測定用。bench/root_order.py)。既定のビルドには入らない
+$(BUILD)/g2-test-rdump: $(CORE) tests/g2_test.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -DG2_RDUMP $(CORE) tests/g2_test.c -o $@
+
+rdump: $(BUILD)/g2-test-rdump
+
 $(BUILD)/g2-test: $(CORE) tests/g2_test.c $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(CORE) tests/g2_test.c -o $@
