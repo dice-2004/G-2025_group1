@@ -259,6 +259,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // 相手の五の点: 止めるしかない。深さは rs_ext5 だけ減らす (読み筋を短くしない)
         if (opfive >= 2) return -(SCORE_WIN - ply - 1);
         int q = find_unique_cell(b, op, P4_FIVE);
+        if (depth - sp.rs_c5 > 0) tt_prefetch(b->hash ^ board_zobrist(me, q));   // 子は置換表を引く (速さ、17.10。禁じ手の確かめと着手の間に読み込む)
         if (!legal(b, me, q)) return -(SCORE_WIN - ply - 1);
         if (ply < MAX_PLY) c->natt[ply] = 0, c->seval[ply] = ply ? -c->seval[ply - 1] : 0;
         int v, probed = 0;
@@ -666,6 +667,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (is_pv && v > alpha && v < beta && !c->stop) v = -leaf_call(c, -beta, -alpha, ply + 1, ev);
             }
         } else {
+            if (nd > 0) tt_prefetch(b->hash ^ board_zobrist(me, q));   // 子は置換表を引く (nd <= 0 なら ns_ql で引かない)。着手の間に読み込む (速さ、17.10)
             board_move(b, q);
             if (searched == 0) {
                 v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, is_pv, !cut && !is_pv);
