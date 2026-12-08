@@ -12,7 +12,7 @@
 long rs_stat[10];   // 0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
 static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前の相手の手][この手] 応手の履歴
 static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
-static int16_t rs_rcm[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rcm: 位置によらない応手の履歴 [色][1 手前の相手の手からのずれ][自分の形][相手の形]
+static int16_t rs_rcm[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rcm: 位置によらない応手の履歴 [色][自分の形][相手の形][1 手前の相手の手からのずれ] (ずれを最後にすると、よく出る形の組の分が近くに集まりキャッシュに入りやすい。17 章)
 static uint8_t rs_nmp[MAX_THREADS][MAX_PLY + 2];      // その手数でパス (null move) をした印
 static float rs_lmr_tab[64][64];
 static int rs_lmr_ok;
@@ -56,7 +56,7 @@ static void rs_offtab_init(void) {
 }
 static inline int rs_off(int q, int prev) { return (sp.rs_rfold ? rs_offtab_f : rs_offtab)[NCELL + q - prev]; }
 
-static int16_t rs_rfu[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
+static int16_t rs_rfu[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
 static int16_t rs_rf3[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf3: 3 手前 (相手の前の手) からのずれ
 static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 手前 (自分の前の前の手) からのずれ
 // 案 DK: 盤が込み合ってから (石が rs_qlp 個以上) だけ、葉で近くの四の静止探索を rs_qlq 手まで読む (0 = 使わない)
@@ -70,9 +70,9 @@ static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 �
 static int16_t rs_rcx[MAX_THREADS][5][3][82][P4_COUNT][P4_COUNT];
 static int16_t rs_rfx[MAX_THREADS][5][3][82][P4_COUNT][P4_COUNT];
 #define RS_RFU(q) (*((sp.rs_rctx & 2) ? &rs_rfx[RS_SH][fty][RS_COL][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]] \
-                                      : &rs_rfu[RS_SH][RS_COL][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]]))
+                                      : &rs_rfu[RS_SH][RS_COL][b->pat4[me][(q)]][b->pat4[op][(q)]][rs_off((q), lastown0)]))
 #define RS_RCM(q) (*((sp.rs_rctx & 1) ? &rs_rcx[RS_SH][pty][RS_COL][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]] \
-                                      : &rs_rcm[RS_SH][RS_COL][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]]))
+                                      : &rs_rcm[RS_SH][RS_COL][b->pat4[me][(q)]][b->pat4[op][(q)]][rs_off((q), prev)]))
 // 案 BK: 根の探索のはじめに位置によらない履歴を rs_rage/4096 倍にする (0 = そのまま)
 static void rs_age(int id) {
     if (!sp.rs_rage) return;
@@ -120,7 +120,7 @@ static inline uint64_t rs_lkey(const Board *b, int prev, int me, int R) {
 // 使うのは rs_fast_on (既定の設定) で石が 2 つ以上のときだけ。それ以外は前の作りのまま (p_rs_fast=0 でも前の作り。同じ木の確かめ用)
 static int16_t rs_defv[3][PIDX_COUNT];   // g_cell_value[c][i] * def_scale / 64 (gen_moves の守りの点と同じ値)
 static const int16_t rs_zero_row[NCELL];
-static const int16_t rs_zero_tab[82][P4_COUNT][P4_COUNT];
+static const int16_t rs_zero_tab[P4_COUNT][P4_COUNT][82];
 static int rs_fast_on;
 // 葉の近道を広げる (止めの手の後の葉・相手に活四の点が残る葉も盤を動かさずに評価する。17 章)。評価が盤そのものを見る設定では使わない
 static int rs_p5_on;
@@ -141,7 +141,7 @@ typedef struct {
     const int *hist;
     const int16_t *cm;
     const uint8_t *o1, *o2;
-    const int16_t (*rc)[P4_COUNT][P4_COUNT], (*rf)[P4_COUNT][P4_COUNT];
+    const int16_t (*rc)[P4_COUNT][82], (*rf)[P4_COUNT][82];   // [自分の形][相手の形][ずれ]
     int16_t *gidx;      // [マス] この生成での手の番号 (置換表の手・killer の加点を繰り返しの後で足すため)
     int ttmove, k0, k1, y0, y1;
 } RsGenArg;
@@ -150,7 +150,7 @@ static inline __attribute__((always_inline)) int rs_gen_body(const Board *b, Mov
     const int *hist = g->hist;
     const int16_t *cm = g->cm;
     const uint8_t *o1 = g->o1, *o2 = g->o2;
-    const int16_t (*rc)[P4_COUNT][P4_COUNT] = g->rc, (*rf)[P4_COUNT][P4_COUNT] = g->rf;
+    const int16_t (*rc)[P4_COUNT][82] = g->rc, (*rf)[P4_COUNT][82] = g->rf;
     int16_t *gidx = g->gidx;
     int n = 0, bs = INT_MIN, bi = 0;   // (点は INT_MIN より大きいので、最初の手で必ず入れ替わる)
     // 相手の活三の節点で読むのは、自分の四の点と相手の四の点 (blocks_threat。ここでは五の点はない) だけ。
@@ -168,7 +168,7 @@ static inline __attribute__((always_inline)) int rs_gen_body(const Board *b, Mov
                 left -= (a >= P4_BLOCK4) + (d >= P4_BLOCK4);
             }
             const int v = g_cell_value[me][b->pidx[me][q]] + rs_defv[op][b->pidx[op][q]];
-            const int s = v * 16 + hist[q] / 64 + cm[q] + rc[o1[q]][a][d] + rf[o2[q]][a][d];
+            const int s = v * 16 + hist[q] / 64 + cm[q] + rc[a][d][o1[q]] + rf[a][d][o2[q]];
             out[n].pos = q;
             out[n].score = s;
             out[n].value = v;
@@ -225,8 +225,8 @@ static int rs_gen_fast(Ctx *c, Move *out, int me, int op, int op_threat, int ttm
     const uint8_t *offt = sp.rs_rfold ? rs_offtab_f : rs_offtab;
     g.o1 = offt + NCELL - prev;
     g.o2 = offt + NCELL - lastown0;
-    g.rc = sp.rs_rcm ? (const int16_t (*)[P4_COUNT][P4_COUNT])rs_rcm[RS_SH][RS_COL] : rs_zero_tab;
-    g.rf = sp.rs_rfu ? (const int16_t (*)[P4_COUNT][P4_COUNT])rs_rfu[RS_SH][RS_COL] : rs_zero_tab;
+    g.rc = sp.rs_rcm ? (const int16_t (*)[P4_COUNT][82])rs_rcm[RS_SH][RS_COL] : rs_zero_tab;
+    g.rf = sp.rs_rfu ? (const int16_t (*)[P4_COUNT][82])rs_rfu[RS_SH][RS_COL] : rs_zero_tab;
     (void)op;
     if (me == BLACK) return op_threat ? rs_gen_b1(b, out, &g, top) : rs_gen_b0(b, out, &g, top);
     return op_threat ? rs_gen_w1(b, out, &g, top) : rs_gen_w0(b, out, &g, top);
@@ -381,7 +381,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) {
                 int q = list[i].pos;
-                int hv = rs_rcm[RS_SH][op][rs_off(q, lastown0)][b->pat4[op][q]][b->pat4[me][q]];
+                int hv = rs_rcm[RS_SH][op][b->pat4[op][q]][b->pat4[me][q]][rs_off(q, lastown0)];
                 if (hv > 0) list[i].score += hv * sp.rs_rvit / 4096;
             }
     }
