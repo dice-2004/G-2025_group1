@@ -732,6 +732,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 長い勝ちは三・四も削る深い読みで見つかるが (16.46)、浅い読みでは三・四を削ると弱い。深い所・深い反復では削り、浅い所では削らない
             int tact_on = (sp.rs_tact & 1) && (!sp.rs_tactd || depth < sp.rs_tactd * RSU) && (!sp.rs_tactr || c->root_depth < sp.rs_tactr);
             if (((tact_on && (three || four || d4 >= sp.rs_tdef || (l2 && (sp.rs_l2m & 2)) || (tzon && sp.rs_tzr))) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) && !(tbad && (sp.rs_tredm & 2))) r = 0;
+            // 案 RD (16.54): 根 (と根の子、rs_rdefp) では、相手の形が rs_rdef 以上の点をふさぐ手を削らない
+            // (崩れた手の 23/37 で Rapfi の手は相手の三・四の点をふさぐ手、G2 の手は 9/37。後ろに並ぶ受けの手が削られて値が低く見える)
+            if (sp.rs_rdef && ply <= sp.rs_rdefp && d4 >= sp.rs_rdef) r = 0;
             if (r > 0) rs_stat[5]++;
         }
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
