@@ -631,7 +631,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 案 EL: 受けの手を削らない扱いは、相手のその点の形が rs_tdef 以上の時だけ (既定 P4_FLEX3 = 今まで通り。Rapfi は受けの手も削る、10.12)
             // 攻めの手 (三・四) と受けの手、相手の活三がある節点の手は削らない (rs_tact: 1 = 全部、2 = 相手の活三の節点だけ)
             // (rs_tact=3: 三・四・受けの手だけ削らない。相手の活三への遠い受けは削る)
-            if (((sp.rs_tact & 1 && (three || four || d4 >= sp.rs_tdef || (l2 && (sp.rs_l2m & 2)) || (tzon && sp.rs_tzr))) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) && !(tbad && (sp.rs_tredm & 2))) r = 0;
+            // 案 GA/GB: 三・四の手を削らない扱いを、残りの深さが rs_tactd 手未満の所だけ (GA)、根の反復が rs_tactr 手未満の間だけ (GB) にする。
+            // 長い勝ちは三・四も削る深い読みで見つかるが (16.46)、浅い読みでは三・四を削ると弱い。深い所・深い反復では削り、浅い所では削らない
+            int tact_on = (sp.rs_tact & 1) && (!sp.rs_tactd || depth < sp.rs_tactd * RSU) && (!sp.rs_tactr || c->root_depth < sp.rs_tactr);
+            if (((tact_on && (three || four || d4 >= sp.rs_tdef || (l2 && (sp.rs_l2m & 2)) || (tzon && sp.rs_tzr))) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) && !(tbad && (sp.rs_tredm & 2))) r = 0;
             if (r > 0) rs_stat[5]++;
         }
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
