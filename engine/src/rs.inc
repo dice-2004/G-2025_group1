@@ -513,6 +513,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (sp.rs_rpol)
         for (int i = 0; i < n; i++)
             if (list[i].value > vmax) vmax = list[i].value;
+    int vtop = -(1 << 30);   // 案 GE: 候補の形の点の最大
+    if (sp.rs_gap)
+        for (int i = 0; i < n; i++)
+            if (list[i].value > vtop) vtop = list[i].value;
 
     int best = -SCORE_INF, bestmove = -1, alpha0 = alpha, searched = 0;
 #ifdef G2_RDUMP
@@ -557,6 +561,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
             if (sp.rs_triv && trivial && depth < sp.rs_triv * RSU) { rs_stat[4]++; continue; }
         }
+        // 案 GE: 浅い所の絞り込みを節点ごとに。残り rs_gapd 手未満の PV でない節点で、形の点がその節点の候補の最大より rs_gap 以上低い手 (四を除く) は読まない。
+        // (16.51: 残り 3 手未満で G2 は節点あたり 4.2〜4.5 手、Rapfi は 1.0〜1.2 手読む。決まった手数で切る代わりに、形の点の差で「この節点の本命から遠い手」を落とす)
+        if (sp.rs_gap && searched > 0 && !is_pv && best > -SCORE_WIN_MIN && !four && depth < sp.rs_gapd * RSU && list[i].value < vtop - sp.rs_gap) { rs_stat[4]++; continue; }
         // 案 BG: 浅い所で、位置によらない履歴 (BA + BD) がはっきり悪い静かな手は読まない
         if (sp.rs_hp && searched > 0 && best > -SCORE_WIN_MIN && !four && !three && !defend && !op_threat && depth <= sp.rs_hpd * RSU) {
             int hs = (prev >= 0 ? RS_RCM(q) : 0) + (lastown0 >= 0 ? RS_RFU(q) : 0);
