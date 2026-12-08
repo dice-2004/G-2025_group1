@@ -598,6 +598,9 @@ static int timed(Rule rule, int ms, int threads) {
             fprintf(stderr, "qs leaf %ld nodes %ld wins %ld\n", qs_stat[0], qs_stat[1], qs_stat[2]);
             memset(qs_stat, 0, sizeof qs_stat);
         }
+#ifdef G2_RDUMP
+        { extern long rd_cut[6][4]; fprintf(stderr, "CUT"); for (int g = 0; g < 6; g++) for (int j = 0; j < 4; j++) fprintf(stderr, " %ld", rd_cut[g][j]); extern long rd_low[6]; for (int g = 0; g < 6; g++) fprintf(stderr, " %ld", rd_low[g]); extern long rd_mv[4][2]; for (int g = 0; g < 4; g++) fprintf(stderr, " %ld %ld", rd_mv[g][0], rd_mv[g][1]); memset(rd_mv, 0, sizeof rd_mv); extern long rd_cat2[4][4]; for (int g = 0; g < 16; g++) fprintf(stderr, " %ld", rd_cat2[g / 4][g % 4]); memset(rd_cat2, 0, sizeof rd_cat2); fprintf(stderr, "\n"); memset(rd_cut, 0, sizeof rd_cut); memset(rd_low, 0, sizeof rd_low); }
+#endif
         if (getenv("G2_ORDSTAT")) {
             extern long ord_stat[6];
             fprintf(stderr, "ord cut %ld first %ld top3 %ld avgidx %.2f allnodes %ld\n", ord_stat[0], ord_stat[1], ord_stat[2], ord_stat[0] ? (double)ord_stat[3] / ord_stat[0] : 0, ord_stat[4]);

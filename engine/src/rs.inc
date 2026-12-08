@@ -190,7 +190,7 @@ done:
             if (x < 0 || x >= NCELL || (t > 0 && x == g->ttmove)) continue;
             const int j = gidx[x];
             if (j >= n || out[j].pos != x) continue;
-            out[j].score += t == 0 ? 1 << 28 : 1 << 12;
+            out[j].score += t == 0 ? 1 << 28 : sp.rs_kb;   // killer の加点 (rs_kb、既定 4096)
             jb[nb++] = j;
         }
         if (nb) {
@@ -467,6 +467,39 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (q != ttmove) list[i].score += list[i].seed * sp.rs_seed;
         }
     }
+    // 案 GC: 1 手先の評価で上位の手を並べ直す。置換表の手がない浅い節点 (残り 2〜rs_pod 手、PV でない、相手の活三なし) で、
+    // 形の点の上位 rs_po 手を盤を動かさずに打ってみて、打った後の静的評価 (相手番の評価の符号を変えたもの) の高い順に読む。
+    // 四は先頭のまま。調べた手はノード 1 つと数える (同じノード数の物差しで得をしないように)。
+    // (16.51: 置換表の手のない深さ 2〜3 の節点が G2 の切りの半分で、1 手目で切れる割合が 73.5% と低い。Rapfi は 86%)
+    if (sp.rs_po && ttmove < 0 && !op_threat && !is_pv && depth >= 2 * RSU && depth < (sp.rs_pod + 1) * RSU && n >= 2 && excl < 0) {
+        int k = sp.rs_po < n ? sp.rs_po : n, pe[64];
+        if (k > 64) k = 64;
+        for (int i = 0; i < k; i++) pick_move(list, i, n);
+        for (int i = 0; i < k; i++) {
+            int q = list[i].pos;
+            if (b->pat4[me][q] >= P4_BLOCK4) { pe[i] = SCORE_INF; continue; }
+            BoardSums ls;
+            board_probe_sums(b, q, me, &ls);
+            c->nodes++;
+            pe[i] = -evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
+        }
+        for (int i = 1; i < k; i++)   // 打った後の評価の高い順 (同じなら形の点の順のまま)
+            for (int j = i; j > 0 && pe[j] > pe[j - 1]; j--) {
+                int t = pe[j]; pe[j] = pe[j - 1]; pe[j - 1] = t;
+                Move m = list[j]; list[j] = list[j - 1]; list[j - 1] = m;
+            }
+        for (int i = 0; i < k; i++) list[i].score = (1 << 29) - i;
+        top = -1;
+    }
+    // 案 GD: 浅い節点で、ただの四 (P4_BLOCK4。四三・四+二などは除く) を後ろへ。置換表の手がない残り 2〜rs_f4dd 手の節点で、
+    // 並べ方の点から rs_f4d を引く (形の点は四 265 に対し活三 100 前後なので、ただの四がいつも先頭に来る)。
+    // (16.51: 置換表の手のない浅い節点で 1 手目で切れなかったとき、その 1 手目の 45% が四だった。四は相手が止めるだけで、浅い所では切れにくい)
+    if (sp.rs_f4d && ttmove < 0 && !op_threat && depth >= 2 * RSU && depth < (sp.rs_f4dd + 1) * RSU && !sp.rs_po) {
+        int any = 0;
+        for (int i = 0; i < n; i++)
+            if (b->pat4[me][list[i].pos] == P4_BLOCK4) list[i].score -= sp.rs_f4d, any = 1;
+        if (any) top = -1;
+    }
     if (!rs_lmr_ok) rs_lmr_init();
 
     // S3: 手数の枝刈りの手数
@@ -481,8 +514,15 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (sp.rs_rpol)
         for (int i = 0; i < n; i++)
             if (list[i].value > vmax) vmax = list[i].value;
+    int vtop = -(1 << 30);   // 案 GE: 候補の形の点の最大
+    if (sp.rs_gap)
+        for (int i = 0; i < n; i++)
+            if (list[i].value > vtop) vtop = list[i].value;
 
     int best = -SCORE_INF, bestmove = -1, alpha0 = alpha, searched = 0;
+#ifdef G2_RDUMP
+    int rd_fc = 3;
+#endif
     int quiet_tried[MAX_MOVES], nq = 0;
     int lastown = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     for (int i = 0; i < n; i++) {
@@ -522,6 +562,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
             if (sp.rs_triv && trivial && depth < sp.rs_triv * RSU) { rs_stat[4]++; continue; }
         }
+        // 案 GE: 浅い所の絞り込みを節点ごとに。残り rs_gapd 手未満の PV でない節点で、形の点がその節点の候補の最大より rs_gap 以上低い手 (四を除く) は読まない。
+        // (16.51: 残り 3 手未満で G2 は節点あたり 4.2〜4.5 手、Rapfi は 1.0〜1.2 手読む。決まった手数で切る代わりに、形の点の差で「この節点の本命から遠い手」を落とす)
+        if (sp.rs_gap && searched > 0 && !is_pv && best > -SCORE_WIN_MIN && !four && depth < sp.rs_gapd * RSU && list[i].value < vtop - sp.rs_gap) { rs_stat[4]++; continue; }
         // 案 BG: 浅い所で、位置によらない履歴 (BA + BD) がはっきり悪い静かな手は読まない
         if (sp.rs_hp && searched > 0 && best > -SCORE_WIN_MIN && !four && !three && !defend && !op_threat && depth <= sp.rs_hpd * RSU) {
             int hs = (prev >= 0 ? RS_RCM(q) : 0) + (lastown0 >= 0 ? RS_RFU(q) : 0);
@@ -680,6 +723,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
         if (c->stop) return 0;
         searched++;
+#ifdef G2_RDUMP
+        int rd_cat = four ? 0 : three ? 1 : defend ? 2 : 3;
+        if (searched == 1) rd_fc = rd_cat;
+#endif
         if (v > best) {
             best = v;
             if (v > alpha) {
@@ -689,7 +736,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     memcpy(&c->pv[ply][1], c->pv[ply + 1], sizeof(int) * c->pvlen[ply + 1]);
                     c->pvlen[ply] = c->pvlen[ply + 1] + 1;
                 }
-                if (v >= beta) break;
+                if (v >= beta) {
+#ifdef G2_RDUMP
+                    if (depth >= 2 * RSU && depth < 4 * RSU && ttmove < 0) { extern long rd_cat2[4][4]; rd_cat2[rd_fc][rd_cat] += searched > 1; }
+                    if (depth >= 2 * RSU) { extern long rd_cut[6][4]; long *k = rd_cut[(ttmove >= 0) * 3 + (depth >= 8 * RSU ? 2 : depth >= 4 * RSU)]; k[0]++; k[1] += searched == 1; k[2] += searched <= 3; k[3] += searched; }
+#endif
+                    break;
+                }
                 alpha = v;
                 // S6: alpha が上がったら残りの手は少し浅く
                 if (sp.rs_aimp && depth > 2 * RSU && depth < 12 * RSU && v > -SCORE_WIN_MIN && v < SCORE_WIN_MIN) depth -= sp.rs_aimp, dp = depth / RSU;
@@ -742,6 +795,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             c->killer[ply][0] = bestmove;
         }
     }
+#ifdef G2_RDUMP
+    if (excl < 0) { extern long rd_mv[4][2]; int g = depth < RSU ? 0 : depth < 2 * RSU ? 1 : depth < 3 * RSU ? 2 : 3; rd_mv[g][0]++; rd_mv[g][1] += searched; }
+    if (depth >= 2 * RSU && searched > 0 && best < beta && excl < 0) { extern long rd_low[6]; rd_low[(ttmove >= 0) * 3 + (depth >= 8 * RSU ? 2 : depth >= 4 * RSU)]++; }
+#endif
     int flag = best >= beta ? TT_LOWER : (best > alpha0 ? TT_EXACT : TT_UPPER);
     if (excl < 0) tt_store(b->hash, best, bestmove, depth, flag, ply);
     return best;
