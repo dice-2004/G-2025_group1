@@ -12,7 +12,7 @@
 long rs_stat[10];   // 0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
 static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前の相手の手][この手] 応手の履歴
 static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
-static int16_t rs_rcm[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rcm: 位置によらない応手の履歴 [色][1 手前の相手の手からのずれ][自分の形][相手の形]
+static int16_t rs_rcm[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rcm: 位置によらない応手の履歴 [色][自分の形][相手の形][1 手前の相手の手からのずれ] (ずれを最後にすると、よく出る形の組の分が近くに集まりキャッシュに入りやすい。17 章)
 static uint8_t rs_nmp[MAX_THREADS][MAX_PLY + 2];      // その手数でパス (null move) をした印
 static float rs_lmr_tab[64][64];
 static int rs_lmr_ok;
@@ -56,7 +56,7 @@ static void rs_offtab_init(void) {
 }
 static inline int rs_off(int q, int prev) { return (sp.rs_rfold ? rs_offtab_f : rs_offtab)[NCELL + q - prev]; }
 
-static int16_t rs_rfu[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
+static int16_t rs_rfu[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
 static int16_t rs_rf3[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf3: 3 手前 (相手の前の手) からのずれ
 static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 手前 (自分の前の前の手) からのずれ
 // 案 DK: 盤が込み合ってから (石が rs_qlp 個以上) だけ、葉で近くの四の静止探索を rs_qlq 手まで読む (0 = 使わない)
@@ -70,9 +70,9 @@ static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 �
 static int16_t rs_rcx[MAX_THREADS][5][3][82][P4_COUNT][P4_COUNT];
 static int16_t rs_rfx[MAX_THREADS][5][3][82][P4_COUNT][P4_COUNT];
 #define RS_RFU(q) (*((sp.rs_rctx & 2) ? &rs_rfx[RS_SH][fty][RS_COL][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]] \
-                                      : &rs_rfu[RS_SH][RS_COL][rs_off((q), lastown0)][b->pat4[me][(q)]][b->pat4[op][(q)]]))
+                                      : &rs_rfu[RS_SH][RS_COL][b->pat4[me][(q)]][b->pat4[op][(q)]][rs_off((q), lastown0)]))
 #define RS_RCM(q) (*((sp.rs_rctx & 1) ? &rs_rcx[RS_SH][pty][RS_COL][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]] \
-                                      : &rs_rcm[RS_SH][RS_COL][rs_off((q), prev)][b->pat4[me][(q)]][b->pat4[op][(q)]]))
+                                      : &rs_rcm[RS_SH][RS_COL][b->pat4[me][(q)]][b->pat4[op][(q)]][rs_off((q), prev)]))
 // 案 BK: 根の探索のはじめに位置によらない履歴を rs_rage/4096 倍にする (0 = そのまま)
 static void rs_age(int id) {
     if (!sp.rs_rage) return;
@@ -112,6 +112,126 @@ static inline uint64_t rs_lkey(const Board *b, int prev, int me, int R) {
     return k;
 }
 
+// ---- 速さ (2026-12-08、速さのスレッド): 手の生成と並べ方の点を 1 回の繰り返しで (THINKING_LOG 17 章)
+// 既定の並べ方 (形の点 + 主の履歴 + killer + 置換表の手 + 1 手前への応手の履歴 rs_hist + BA rs_rcm + BD rs_rfu) では、
+// gen_moves で手を作った後に、rs_pvs が履歴ごとに手の一覧を 3 回回して点を足していた (命令数の約 17%)。
+// これを 1 回の繰り返しにまとめ、表の番地の計算を繰り返しの外に出し、最初に読む手 (pick_move(list, 0, n) が選ぶ手) も同時に求める。
+// 点と手の順番は前の作りと同じ (置換表の手にも履歴を足すが、1 << 28 の加点で必ず最初に選ばれるので順番は変わらない)。
+// 使うのは rs_fast_on (既定の設定) で石が 2 つ以上のときだけ。それ以外は前の作りのまま (p_rs_fast=0 でも前の作り。同じ木の確かめ用)
+static int16_t rs_defv[3][PIDX_COUNT];   // g_cell_value[c][i] * def_scale / 64 (gen_moves の守りの点と同じ値)
+static const int16_t rs_zero_row[NCELL];
+static const int16_t rs_zero_tab[P4_COUNT][P4_COUNT][82];
+static int rs_fast_on;
+// 葉の近道を広げる (止めの手の後の葉・相手に活四の点が残る葉も盤を動かさずに評価する。17 章)。評価が盤そのものを見る設定では使わない
+static int rs_p5_on;
+// 探索の始め (search_root_main) に呼ぶ。設定と評価の表が変わっていてもここで作り直す
+static void rs_fast_init(void) {
+    const EvalParams *w = &g_eval_params;
+    rs_p5_on = sp.rs_fast && !sp.no_leaf_probe && !sp.rs_ql && !sp.rs_qlp && !w->cont && !w->opp_early && !w->opp_late && !(w->bmv_me | w->bmv_op);
+    rs_fast_on = sp.rs_fast && sp.def_scale >= 0 && sp.def_scale <= 64 && !sp.policy && !sp.ohist && !sp.okill && !sp.ph && !sp.def_line && !sp.keep4 &&
+                 (sp.rs_hist == 0 || sp.rs_hist == 4096) && (sp.rs_rcm == 0 || sp.rs_rcm == 4096) && (sp.rs_rfu == 0 || sp.rs_rfu == 4096) && !sp.rs_hrcm &&
+                 !sp.rs_rctx && !sp.rs_rf3 && !sp.rs_rf4 && !sp.rs_rvit && !sp.rs_lz && !sp.rs_rkill && !sp.rs_fu && !sp.rs_seed && !sp.rs_seedr && !sp.rs_seedx;
+    if (!rs_fast_on) return;
+    for (int c = BLACK; c <= WHITE; c++)
+        for (int i = 0; i < PIDX_COUNT; i++) rs_defv[c][i] = (int16_t)(g_cell_value[c][i] * DEF_SCALE / 64);
+}
+// gen_moves (mode 0、tzon 0) + rs_pvs の履歴の足し込みと同じ手・同じ点。*top = 最初の最大の点の手の番号。b->nmoves >= 2 のこと。
+// 手番の色と相手の活三の有無ごとに別の繰り返しにし (表の番地が定数になる)、大きな rs_pvs に埋め込まない (レジスタが足りずに読み直しが増えるため)
+typedef struct {
+    const int *hist;
+    const int16_t *cm;
+    const uint8_t *o1, *o2;
+    const int16_t (*rc)[P4_COUNT][82], (*rf)[P4_COUNT][82];   // [自分の形][相手の形][ずれ]
+    int16_t *gidx;      // [マス] この生成での手の番号 (置換表の手・killer の加点を繰り返しの後で足すため)
+    int ttmove, k0, k1, y0, y1;
+} RsGenArg;
+static _Thread_local int16_t rs_gidx[NCELL];
+static inline __attribute__((always_inline)) int rs_gen_body(const Board *b, Move *out, const RsGenArg *g, int me, int op, int op_threat, int *top) {
+    const int *hist = g->hist;
+    const int16_t *cm = g->cm;
+    const uint8_t *o1 = g->o1, *o2 = g->o2;
+    const int16_t (*rc)[P4_COUNT][82] = g->rc, (*rf)[P4_COUNT][82] = g->rf;
+    int16_t *gidx = g->gidx;
+    int n = 0, bs = INT_MIN, bi = 0;   // (点は INT_MIN より大きいので、最初の手で必ず入れ替わる)
+    // 相手の活三の節点で読むのは、自分の四の点と相手の四の点 (blocks_threat。ここでは五の点はない) だけ。
+    // その点の数は集計 p4cnt で分かり、四の点は必ず石から 2 マス以内 (候補の行ビットに入る) なので、全部見つけたら走査を打ち切る
+    int left = 0;
+    if (op_threat)
+        for (int k = P4_BLOCK4; k < P4_COUNT; k++) left += b->p4cnt[me][k] + b->p4cnt[op][k];
+    for (int y = g->y0; y <= g->y1; y++) {
+        const int q0 = to_pos(0, y);
+        for (uint32_t row = board_cand_row(b, y); row; row &= row - 1) {   // 空いていて 2 マス以内に石のあるマス (左から順)
+            const int q = q0 + __builtin_ctz(row);
+            const int a = b->pat4[me][q], d = b->pat4[op][q];   // (盤の中の表は b からの定数の番地で読む。ポインタを増やすとレジスタが足りない)
+            if (op_threat) {
+                if (a < P4_BLOCK4 && d < P4_BLOCK4) continue;
+                left -= (a >= P4_BLOCK4) + (d >= P4_BLOCK4);
+            }
+            const int v = g_cell_value[me][b->pidx[me][q]] + rs_defv[op][b->pidx[op][q]];
+            const int s = v * 16 + hist[q] / 64 + cm[q] + rc[a][d][o1[q]] + rf[a][d][o2[q]];
+            out[n].pos = q;
+            out[n].score = s;
+            out[n].value = v;
+            gidx[q] = (int16_t)n;
+            if (s > bs) bs = s, bi = n;
+            n++;
+            if (op_threat && left <= 0) goto done;
+        }
+    }
+done:
+    // 置換表の手 (+2^28) と killer (+2^12、置換表の手でないもの) の加点を足し、最初の最大の手を直す。
+    // 加点のない手の最大は加点前の最大 (bs, bi) 以下で、bi が加点の手ならその手が加点後に必ず上回るので、
+    // 候補は「bi (加点の手でなければ)」と加点の手だけ。同じ点なら番号の小さい方 (pick_move と同じ)
+    if (n) {
+        int jb[3], nb = 0;
+        const int tg[3] = {g->ttmove, g->k0, g->k1};
+        for (int t = 0; t < 3; t++) {
+            const int x = tg[t];
+            if (x < 0 || x >= NCELL || (t > 0 && x == g->ttmove)) continue;
+            const int j = gidx[x];
+            if (j >= n || out[j].pos != x) continue;
+            out[j].score += t == 0 ? 1 << 28 : 1 << 12;
+            jb[nb++] = j;
+        }
+        if (nb) {
+            int hit = 0;
+            for (int t = 0; t < nb; t++) hit |= jb[t] == bi;
+            int bj = hit ? -1 : bi, bv = hit ? 0 : bs;
+            for (int t = 0; t < nb; t++) {
+                const int j = jb[t], v = out[j].score;
+                if (bj < 0 || v > bv || (v == bv && j < bj)) bj = j, bv = v;
+            }
+            bi = bj;
+        }
+    }
+    *top = bi;
+    return n;
+}
+static __attribute__((noinline)) int rs_gen_b0(const Board *b, Move *out, const RsGenArg *g, int *top) { return rs_gen_body(b, out, g, BLACK, WHITE, 0, top); }
+static __attribute__((noinline)) int rs_gen_b1(const Board *b, Move *out, const RsGenArg *g, int *top) { return rs_gen_body(b, out, g, BLACK, WHITE, 1, top); }
+static __attribute__((noinline)) int rs_gen_w0(const Board *b, Move *out, const RsGenArg *g, int *top) { return rs_gen_body(b, out, g, WHITE, BLACK, 0, top); }
+static __attribute__((noinline)) int rs_gen_w1(const Board *b, Move *out, const RsGenArg *g, int *top) { return rs_gen_body(b, out, g, WHITE, BLACK, 1, top); }
+static int rs_gen_fast(Ctx *c, Move *out, int me, int op, int op_threat, int ttmove, int ply, int prev, int lastown0, int *top) {
+    const Board *b = c->b;
+    RsGenArg g;
+    int x0, x1;
+    board_area(b, 2, &x0, &x1, &g.y0, &g.y1);
+    g.hist = c->history[me];
+    g.gidx = rs_gidx;
+    g.ttmove = ttmove;
+    g.k0 = ply < MAX_PLY ? c->killer[ply][0] : -2;
+    g.k1 = ply < MAX_PLY ? c->killer[ply][1] : -2;
+    g.cm = sp.rs_hist ? rs_cmh[RS_SHC][prev] : rs_zero_row;
+    const uint8_t *offt = sp.rs_rfold ? rs_offtab_f : rs_offtab;
+    g.o1 = offt + NCELL - prev;
+    g.o2 = offt + NCELL - lastown0;
+    g.rc = sp.rs_rcm ? (const int16_t (*)[P4_COUNT][82])rs_rcm[RS_SH][RS_COL] : rs_zero_tab;
+    g.rf = sp.rs_rfu ? (const int16_t (*)[P4_COUNT][82])rs_rfu[RS_SH][RS_COL] : rs_zero_tab;
+    (void)op;
+    if (me == BLACK) return op_threat ? rs_gen_b1(b, out, &g, top) : rs_gen_b0(b, out, &g, top);
+    return op_threat ? rs_gen_w1(b, out, &g, top) : rs_gen_w0(b, out, &g, top);
+}
+
 static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, int cut) {
     Board *b = c->b;
     int me = board_side(b), op = opp_color(me);
@@ -141,9 +261,24 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int q = find_unique_cell(b, op, P4_FIVE);
         if (!legal(b, me, q)) return -(SCORE_WIN - ply - 1);
         if (ply < MAX_PLY) c->natt[ply] = 0, c->seval[ply] = ply ? -c->seval[ply - 1] : 0;
-        board_move(b, q);
-        int v = -rs_pvs(c, -beta, -alpha, depth - sp.rs_c5, ply + 1, is_pv, !cut && !is_pv);
-        board_undo(b);
+        int v, probed = 0;
+        // 速さ (17 章): 止めた後が葉 (子は ns_ql で評価を返すだけ) なら、盤を動かさずに止めた後の集計から同じ値を求める
+        // (読むのと同じ値・同じノード数)。止めた側に五の点ができる時と、禁じ手のある側に活四の点がある時は動かして読む
+        if (rs_p5_on && depth - sp.rs_c5 <= 0 && ply + 1 < MAX_PLY - 2 && b->nmoves + 1 < b->size * b->size) {
+            BoardSums ls;
+            board_probe_sums(b, q, me, &ls);
+            int f4 = ls.p4cnt[op][P4_FLEX4];
+            if (!ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FIVE] && !(f4 && restricted(b, op))) {
+                int ev = f4 ? SCORE_WIN - (ply + 1) - 2 : evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
+                v = -leaf_call(c, -beta, -alpha, ply + 1, ev);
+                probed = 1;
+            }
+        }
+        if (!probed) {
+            board_move(b, q);
+            v = -rs_pvs(c, -beta, -alpha, depth - sp.rs_c5, ply + 1, is_pv, !cut && !is_pv);
+            board_undo(b);
+        }
         if (is_pv && !c->stop) {
             c->pv[ply][0] = q;
             memcpy(&c->pv[ply][1], c->pv[ply + 1], sizeof(int) * c->pvlen[ply + 1]);
@@ -247,19 +382,21 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
         }
     }
-    int n = gen_moves(c, list, me, op, op_threat, ttmove, ply, 0, tzon);
     int prev = b->nmoves >= 1 ? b->moves[b->nmoves - 1] : -1;
-    if (sp.rs_hist && prev >= 0) {
+    int lastown0 = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
+    // 速さ: 既定の設定では手の生成と履歴の点を 1 回の繰り返しで (rs_gen_fast)。top = 最初に読む手の番号 (-1 = pick_move で選ぶ)
+    int top = -1, fast = rs_fast_on && b->nmoves >= 2 && !tzon;   // 案 EX の節点 (tzon) は前の作りで生成
+    int n = fast ? rs_gen_fast(c, list, me, op, op_threat, ttmove, ply, prev, lastown0, &top) : gen_moves(c, list, me, op, op_threat, ttmove, ply, 0, tzon);
+    if (!fast && sp.rs_hist && prev >= 0) {
         // S5: 1 手前の相手の手への応手の履歴を並べ方に足す
         const int16_t *cm = rs_cmh[RS_SHC][prev];
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += cm[list[i].pos] * sp.rs_hist / 4096;
     }
     int pty = ply > 0 ? c->mvty[ply - 1] : 4, fty = ply > 1 ? c->mvty[ply - 2] : 4;
-    if (sp.rs_rcm && prev >= 0)
+    if (!fast && sp.rs_rcm && prev >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RCM(list[i].pos) * (c->id && sp.rs_hrcm ? sp.rs_hrcm : sp.rs_rcm) / 4096;
-    int lastown0 = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     int m3 = b->nmoves >= 3 ? b->moves[b->nmoves - 3] : -1, m4 = b->nmoves >= 4 ? b->moves[b->nmoves - 4] : -1;
     if (sp.rs_rf3 && m3 >= 0)
         for (int i = 0; i < n; i++)
@@ -267,7 +404,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (sp.rs_rf4 && m4 >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RF4(list[i].pos) * sp.rs_rf4 / 4096;
-    if (sp.rs_rfu && lastown0 >= 0)
+    if (!fast && sp.rs_rfu && lastown0 >= 0)
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) list[i].score += RS_RFU(list[i].pos) * (c->id && sp.rs_hrcm ? sp.rs_hrcm : sp.rs_rfu) / 4096;   // 案 CH: 補助スレッドは表の重み rs_hrcm
     if (sp.rs_rvit && lastown0 >= 0) {
@@ -275,7 +412,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         for (int i = 0; i < n; i++)
             if (list[i].pos != ttmove) {
                 int q = list[i].pos;
-                int hv = rs_rcm[RS_SH][op][rs_off(q, lastown0)][b->pat4[op][q]][b->pat4[me][q]];
+                int hv = rs_rcm[RS_SH][op][b->pat4[op][q]][b->pat4[me][q]][rs_off(q, lastown0)];
                 if (hv > 0) list[i].score += hv * sp.rs_rvit / 4096;
             }
     }
@@ -348,7 +485,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int quiet_tried[MAX_MOVES], nq = 0;
     int lastown = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     for (int i = 0; i < n; i++) {
-        pick_move(list, i, n);
+        if (i == 0 && top >= 0) {
+            if (top) { Move t = list[0]; list[0] = list[top]; list[top] = t; }
+        } else pick_move(list, i, n);
         int q = list[i].pos;
         if (q == excl) continue;
         int a4 = b->pat4[me][q], d4 = b->pat4[op][q];
@@ -501,7 +640,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (nd <= 0 && !RS_QL && !sp.no_leaf_probe && !g_eval_params.cont && a4 < P4_BLOCK4 && ply + 1 < MAX_PLY - 2 && b->nmoves + 1 < b->size * b->size) {
             BoardSums ls;
             board_probe_sums(b, q, me, &ls);
-            if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4]) {
+            if (rs_p5_on && !ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && ls.p4cnt[op][P4_FLEX4] && !restricted(b, op)) {
+                // 速さ (17 章): 子の手番 (相手) に活四の点が残る葉。子は ns_ql で勝ちの値を返すだけなので、同じ値を盤を動かさずに返す
+                probe = 1;
+                ev = SCORE_WIN - (ply + 1) - 2;
+            } else if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4]) {
                 probe = 1;
                 ev = evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
                 // 案 ER: 揺れる葉の延長。打った後に三以上を作れる点が両方合わせて rs_vol 点以上ある「揺れる」局面は、
