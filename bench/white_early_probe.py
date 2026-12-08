@@ -5,7 +5,7 @@ usage: probe.py label <in.tsv> <rule> <nodes> > base.tsv     # 位置ごとに R
 """
 import sys, os, re, time
 from multiprocessing import Pool
-R = "/home/user/G-2025_group1"
+R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, R + "/bench")
 import match
 from engine import Engine
@@ -44,6 +44,10 @@ def rapfi(args):
 def g2(args):
     moves, rule, tc = args
     info = {}
+    # 環境変数 G2_INFO="p_rs_tact=0,p_x=1": G2 の設定を INFO で渡す
+    for kv in filter(None, os.environ.get("G2_INFO", "").split(",")):
+        k, v = kv.split("=", 1)
+        info[k] = v
     if tc.startswith("n"):
         info["max_node"] = int(tc[1:]); t = 10000000
     else:
