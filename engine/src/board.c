@@ -51,8 +51,7 @@ static void refresh_cell(Board *b, int q) {
 
 // q の方向 d の線パターンだけを作り直す (石の出入りで変わるのはその方向だけ)。変わらなければ何もしない
 // 石のあるマスのパターンは使わないので更新しない (石を取るときに refresh_cell で作り直す)
-static inline __attribute__((always_inline)) void refresh_dir(Board *b, int q, int d, uint32_t key) {
-    uint8_t np2 = g_pattern2[key];
+static inline __attribute__((always_inline)) void refresh_dir(Board *b, int q, int d, uint8_t np2) {
     uint8_t *pb = b->pat[BLACK][q], *pw = b->pat[WHITE][q];
     uint8_t nb = np2 & 15, nw = np2 >> 4;
     if (nb == pb[d] && nw == pw[d]) return;
@@ -161,7 +160,7 @@ static inline __attribute__((always_inline)) void put_line(Board *b, int p, int 
     const int base = p - lp * off;
     for (uint64_t e = ~(w | w >> 1) & g_line_win[lp]; e; e &= e - 1) {
         int j = __builtin_ctzll(e) >> 1;
-        refresh_dir(b, base + j * off, d, line_key(w, j));
+        refresh_dir(b, base + j * off, d, pattern2_at(w >> (2 * (j - 5))));   // = g_pattern2[line_key(w, j)]
     }
 }
 
@@ -202,7 +201,7 @@ static inline __attribute__((always_inline)) void probe_line(const Board *b, int
     const int base = p - lp * off;
     for (uint64_t e = ~(lw | lw >> 1) & g_line_win[lp]; e; e &= e - 1) {   // ±5 の空点 (put_stone と同じ)
         int j = __builtin_ctzll(e) >> 1, q = base + j * off;
-        uint8_t np2 = g_pattern2[line_key(lw, j)];
+        uint8_t np2 = pattern2_at(lw >> (2 * (j - 5)));
         const uint8_t *pb = b->pat[BLACK][q], *pw = b->pat[WHITE][q];
         int nb = np2 & 15, nw = np2 >> 4;
         if (nb != pb[d]) {

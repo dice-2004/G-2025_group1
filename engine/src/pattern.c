@@ -7,6 +7,9 @@
 
 uint8_t g_pattern_table[3][KEY_COUNT];
 uint8_t g_pattern2[KEY_COUNT];
+uint32_t g_pclsL[1024];
+uint16_t g_pclsR[1024];
+uint8_t g_pat2c[KEY_COUNT];
 uint8_t g_p4_table[PIDX_COUNT];
 uint8_t (*g_pattern_sub)[KEY_COUNT];
 
@@ -86,6 +89,54 @@ static int classify(uint32_t key) {
     return result;
 }
 
+// g_pattern2 を左右の半分の同値類で畳む (pattern.h の g_pat2c)。並びの指紋 (64 ビット) で類を分け、最後に全部のキーで確かめる。
+// 指紋がたまたま重なって確かめに落ちたときだけ、並びを 1 つずつ比べて分け直す (exact = 1)
+static int pattern2_fold_try(int exact) {
+    static uint64_t hl[1024], hr[1024], hrep[1024];
+    static uint16_t rep[1024], repl[1024];
+    const uint64_t P = 0x100000001B3ull;
+    memset(hl, 0, sizeof hl);
+    memset(hr, 0, sizeof hr);
+    for (uint32_t r = 0; r < 1024; r++)
+        for (uint32_t l = 0; l < 1024; l++) {
+            uint64_t v = g_pattern2[l | r << 10] + 1u;
+            hl[l] = hl[l] * P + v;
+            hr[r] = hr[r] * P + v;
+        }
+    int ncls[2];
+    for (int side = 0; side < 2; side++) {
+        const uint64_t *h = side ? hr : hl;
+        int n = 0;
+        for (uint32_t x = 0; x < 1024; x++) {
+            int c;
+            for (c = 0; c < n; c++) {
+                if (hrep[c] != h[x]) continue;
+                if (!exact) break;
+                uint32_t y = rep[c], o;
+                for (o = 0; o < 1024; o++) {
+                    uint32_t k1 = side ? (o | x << 10) : (x | o << 10), k2 = side ? (o | y << 10) : (y | o << 10);
+                    if (g_pattern2[k1] != g_pattern2[k2]) break;
+                }
+                if (o == 1024) break;
+            }
+            if (c == n) rep[n] = (uint16_t)x, hrep[n] = h[x], n++;
+            if (side) g_pclsR[x] = (uint16_t)c;
+            else g_pclsL[x] = (uint32_t)c;
+        }
+        ncls[side] = n;
+        if (!side) memcpy(repl, rep, sizeof rep);
+    }
+    for (int a = 0; a < ncls[0]; a++)
+        for (int c = 0; c < ncls[1]; c++) g_pat2c[a * ncls[1] + c] = g_pattern2[repl[a] | (uint32_t)rep[c] << 10];
+    for (uint32_t x = 0; x < 1024; x++) g_pclsL[x] *= (uint32_t)ncls[1];
+    for (uint32_t key = 0; key < KEY_COUNT; key++)   // 全部のキーで確かめる (畳み方の誤りは探索を黙って変えるため)
+        if (g_pat2c[g_pclsL[key & 0x3FF] + g_pclsR[key >> 10]] != g_pattern2[key]) return 0;
+    return 1;
+}
+static void pattern2_fold(void) {
+    if (!pattern2_fold_try(0) && !pattern2_fold_try(1)) abort();   // (exact = 1 は必ず通る)
+}
+
 void pattern_init(const Rule *rule) {
     cur_rule = rule;
     for (int color = BLACK; color <= WHITE; color++) {
@@ -96,6 +147,7 @@ void pattern_init(const Rule *rule) {
     }
     for (uint32_t key = 0; key < KEY_COUNT; key++)
         g_pattern2[key] = (uint8_t)(g_pattern_table[BLACK][key] | g_pattern_table[WHITE][key] << 4);
+    pattern2_fold();
     for (int i = 0; i < PIDX_COUNT; i++) {
         uint8_t pats[4] = {(uint8_t)(i / (P_COUNT * P_COUNT * P_COUNT)), (uint8_t)(i / (P_COUNT * P_COUNT) % P_COUNT),
                            (uint8_t)(i / P_COUNT % P_COUNT), (uint8_t)(i % P_COUNT)};
