@@ -575,6 +575,7 @@ static int timed(Rule rule, int ms, int threads) {
         lim.hard_ms = ms;
         lim.verbose = getenv("G2_VERBOSE") != NULL;
         lim.soft_ms = ms * search_soft_pct() / 100;
+        if (getenv("G2_NODES")) lim.max_nodes = atol(getenv("G2_NODES"));   // ノード数で止める (bench/longwin.py --nodes)
         if (getenv("G2_DEPTH")) lim.max_depth = atoi(getenv("G2_DEPTH")), lim.hard_ms = 1 << 30, lim.soft_ms = 0;
         SearchResult r;
         search_root(&b, &lim, &r);

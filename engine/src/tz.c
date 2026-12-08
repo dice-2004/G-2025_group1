@@ -237,6 +237,7 @@ int tz_probe(Board *b, long max_nodes, TzZone *z) {
 int tz_probe_att(Board *b, int att, long max_nodes, TzZone *z) {
     if (!ensure()) return 0;
     S->st.probes++;
+    g_tz_extra_nodes++;
     uint64_t key = b->hash ^ SALT[att];
     CacheEntry *e = &S->cache[key & (CACHE_SIZE - 1)];
     if (e->key == key && e->result != C_EMPTY) {
@@ -260,6 +261,7 @@ int tz_probe_att(Board *b, int att, long max_nodes, TzZone *z) {
     TssResult tr;
     if (g_fvcf) fvcf_solve(b, att, 30, max_nodes, &tr);
     else tss_solve(b, att, TSS_VCF, 30, max_nodes, &tr);
+    g_tz_extra_nodes += tr.nodes;
     if (!tr.win) {
         remember(e, key, C_NONE, NULL, 0);
         return 0;

@@ -351,11 +351,42 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
     Move list[MAX_MOVES];
     if (!rs_offtab_ok) rs_offtab_init();
+    // 案 EX: 相手の VCF の脅し (自分がパスしたら相手に VCF がある) がある節点は、受けの圏 (tz.c、正しさは確かめ済み) と自分の四だけを読み、
+    // 強いられた節点として rs_tzx だけ延長する (相手の静かな脅しの手の後を、三の後と同じく深く・狭く読む)
+    int tzon = 0;
+    if (sp.rs_tz && !op_threat && excl < 0 && ply > 0 && depth >= sp.rs_tzd * RSU && tz_gate(b, op)) {
+        TzZone z;
+        long n0 = g_tz_extra_nodes;
+        int tr = tz_probe(b, sp.rs_tzn, &z);
+        c->nodes += g_tz_extra_nodes - n0;   // VCF を調べた局面数もノードに数える (同じノード数で比べるため)
+        if (tr == 1) {
+            tzon = 1;
+            rs_stat[8]++;
+            c->tzgen++;
+            for (int i = 0; i < z.n; i++) c->tzmark[z.cells[i]] = c->tzgen;
+        }
+        // 案 EY: VCF の脅しがなく、残りが rs_tzvd 手以上なら、相手の VCT の脅し (パスしたら VCT) も df-pn で調べ、あればその証明の圏で同じ扱いにする
+        if (!tzon && sp.rs_tzv && depth >= sp.rs_tzvd * RSU && vz_gate(b, op)) {
+            DfpnResult dr;
+            int ok = dfpn_vct(b, op, sp.rs_tzvn, 0, &dr);
+            c->nodes += dr.nodes;
+            if (ok) {
+                static _Thread_local int cells[NCELL];
+                int nz = dfpn_vct_zone(b, op, cells, NCELL);
+                if (nz >= 0) {
+                    tzon = 1;
+                    rs_stat[8]++;
+                    c->tzgen++;
+                    for (int i = 0; i < nz; i++) c->tzmark[cells[i]] = c->tzgen;
+                }
+            }
+        }
+    }
     int prev = b->nmoves >= 1 ? b->moves[b->nmoves - 1] : -1;
     int lastown0 = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     // 速さ: 既定の設定では手の生成と履歴の点を 1 回の繰り返しで (rs_gen_fast)。top = 最初に読む手の番号 (-1 = pick_move で選ぶ)
-    int top = -1, fast = rs_fast_on && b->nmoves >= 2;
-    int n = fast ? rs_gen_fast(c, list, me, op, op_threat, ttmove, ply, prev, lastown0, &top) : gen_moves(c, list, me, op, op_threat, ttmove, ply, 0, 0);
+    int top = -1, fast = rs_fast_on && b->nmoves >= 2 && !tzon;   // 案 EX の節点 (tzon) は前の作りで生成
+    int n = fast ? rs_gen_fast(c, list, me, op, op_threat, ttmove, ply, prev, lastown0, &top) : gen_moves(c, list, me, op, op_threat, ttmove, ply, 0, tzon);
     if (!fast && sp.rs_hist && prev >= 0) {
         // S5: 1 手前の相手の手への応手の履歴を並べ方に足す
         const int16_t *cm = rs_cmh[RS_SHC][prev];
@@ -529,6 +560,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (seedon && sp.rs_seedx && !four && !three && list[i].seed >= sp.rs_seedt && sp.rs_seedx > ext &&
             2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_seedx;
         if (l2 && sp.rs_l2x > ext && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_l2x;
+        if (tzon && sp.rs_tzx > ext && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_tzx;
         // 案 EW: singular 延長 (置換表の手のほかが、置換表の値より少し下の窓にも届かなければ、その手だけが良い = 延長)。
         // 届いた場合: 窓が beta 以上なら複数の手で切れる (multi-cut) として返し、置換表の値が beta 以上ならこの手を少し浅く読む
         if (sp.rs_se && q == ttmove && excl < 0 && ply > 0 && ply < MAX_PLY && depth >= sp.rs_se * RSU && tthit &&
@@ -599,7 +631,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 案 EL: 受けの手を削らない扱いは、相手のその点の形が rs_tdef 以上の時だけ (既定 P4_FLEX3 = 今まで通り。Rapfi は受けの手も削る、10.12)
             // 攻めの手 (三・四) と受けの手、相手の活三がある節点の手は削らない (rs_tact: 1 = 全部、2 = 相手の活三の節点だけ)
             // (rs_tact=3: 三・四・受けの手だけ削らない。相手の活三への遠い受けは削る)
-            if (((sp.rs_tact & 1 && (three || four || d4 >= sp.rs_tdef || (l2 && (sp.rs_l2m & 2)))) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) && !(tbad && (sp.rs_tredm & 2))) r = 0;
+            if (((sp.rs_tact & 1 && (three || four || d4 >= sp.rs_tdef || (l2 && (sp.rs_l2m & 2)) || (tzon && sp.rs_tzr))) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) && !(tbad && (sp.rs_tredm & 2))) r = 0;
             if (r > 0) rs_stat[5]++;
         }
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。

@@ -416,7 +416,7 @@ static struct {
     int smp_pick;       // 1 = 補助スレッドの結果 (勝ちの読み切り・より深い反復) も使う
     int smp_par;        // 1 = 複数スレッドのとき、ルートの詰み探索 (df-pn・ts) の間も補助スレッドに αβ を読ませる
     // 探索の組み直し (rs.inc、THINKING_LOG 14 章)
-    int rs, rs_ql, rs_c5, rs_lmr, rs_rpv, rs_rcut, rs_r4, rs_r3, rs_rh, rs_mcp, rs_ma, rs_mb, rs_triv, rs_fut, rs_raz, rs_hist, rs_iir, rs_aimp, rs_ttext, rs_root, rs_ext3, rs_ext4, rs_tact, rs_nm, rs_nmd, rs_fu, rs_rpol, rs_rcm, rs_rhc, rs_rfu, rs_rf3, rs_rf4, rs_hp, rs_hpd, rs_rshare, rs_rage, rs_rctx, rs_rfold, rs_tred, rs_tredm, rs_rcol, rs_rkill, rs_lz, rs_lzr, rs_lzq, rs_rvit, rs_e3s, rs_e3m, rs_only, rs_onlyt, rs_hlmr, rs_hrcm, rs_warm, rs_qlp, rs_qlq, rs_seed, rs_seedd, rs_seedr, rs_seedm, rs_seedx, rs_seedt, rs_loc, rs_locd, rs_tdef, rs_vol, rs_volpv, rs_asym, rs_l2, rs_l2d, rs_l2n, rs_l2c, rs_l2m, rs_l2x, rs_l2p, rs_razd, rs_se, rs_sete, rs_sem, rs_sed, rs_sedm, rs_sex, rs_sex2, rs_semc, rs_seneg, rc, rc_ql, rc_lmr, rc_rt, rc_rd, rc_rh, rc_ma, rc_mb, rc_fut, rc_raz, rc_razd, rc_se, rc_sem, rc_dx, soft_early, early_ply;
+    int rs, rs_ql, rs_c5, rs_lmr, rs_rpv, rs_rcut, rs_r4, rs_r3, rs_rh, rs_mcp, rs_ma, rs_mb, rs_triv, rs_fut, rs_raz, rs_hist, rs_iir, rs_aimp, rs_ttext, rs_root, rs_ext3, rs_ext4, rs_tact, rs_nm, rs_nmd, rs_fu, rs_rpol, rs_rcm, rs_rhc, rs_rfu, rs_rf3, rs_rf4, rs_hp, rs_hpd, rs_rshare, rs_rage, rs_rctx, rs_rfold, rs_tred, rs_tredm, rs_rcol, rs_rkill, rs_lz, rs_lzr, rs_lzq, rs_rvit, rs_e3s, rs_e3m, rs_only, rs_onlyt, rs_hlmr, rs_hrcm, rs_warm, rs_qlp, rs_qlq, rs_seed, rs_seedd, rs_seedr, rs_seedm, rs_seedx, rs_seedt, rs_loc, rs_locd, rs_tdef, rs_vol, rs_volpv, rs_asym, rs_l2, rs_l2d, rs_l2n, rs_l2c, rs_l2m, rs_l2x, rs_l2p, rs_razd, rs_se, rs_sete, rs_sem, rs_sed, rs_sedm, rs_sex, rs_sex2, rs_semc, rs_seneg, rc, rc_ql, rc_lmr, rc_rt, rc_rd, rc_rh, rc_ma, rc_mb, rc_fut, rc_raz, rc_razd, rc_se, rc_sem, rc_dx, rs_tz, rs_tzd, rs_tzn, rs_tzx, rs_tzr, rs_tzv, rs_tzvd, rs_tzvn, ws_pct, ws_ver, ws_tact, ws_ext3, ws_dmax, soft_early, early_ply;
     int rs_fast;        // 1 = rs の手の生成・並べ方の点・最初の手の選び出しを 1 回の繰り返しで (速さだけ。同じ木。0 = 前の作り、確かめ用)
     int smp_solver;     // 1 = 複数スレッドのとき、最後のスレッドを詰み専用にする (自分の VCT を長く調べ、主スレッドの最善手の後の相手の VCT を確かめ続ける)
     int solver_own;     // 詰み専用スレッドが自分の VCT に使う時間 (上限時間の %)
@@ -479,7 +479,7 @@ static struct {
     .l3x = 0, .l3x_depth = 3, .l3x_min = 1, .l3x_top = 4, .l3x_ext = 1, .l3x_w = 1 << 20,
     .qfit = 0, .qfit_depth = 3, .qkeep = 0, .qkeep_min = 0, .qpot = 0, .qpot_depth = 3, .qpot_w = 1000, .qpot_tact = 99, .probcut = 0, .pc_depth = 5, .pc_margin = 300, .pc_red = 3, .pc_moves = 3, .def_scale = 52, .lmr_tact = 0, .ttfirst = 1, .tfut = 0, .tfut_margin = 600,
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
-    .rs = 1, .rs_ql = 0, .rs_c5 = 0, .rs_lmr = 100, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 4096, .rs_mcp = 1, .rs_ma = 6, .rs_mb = 10, .rs_triv = 0, .rs_fut = 500, .rs_raz = 0, .rs_hist = 4096, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0, .rs_ext3 = 4, .rs_ext4 = 0, .rs_tact = 1, .rs_nm = 0, .rs_nmd = 3, .rs_fu = 0, .rs_rpol = 0, .rs_rcm = 4096, .rs_rhc = 0, .rs_rfu = 4096, .rs_rf3 = 0, .rs_rf4 = 0, .rs_hp = 0, .rs_hpd = 3, .rs_rshare = 0, .rs_rage = 0, .rs_rctx = 0, .rs_rfold = 0, .rs_tred = 0, .rs_tredm = 3, .rs_rcol = 0, .rs_rkill = 0, .rs_lz = 0, .rs_lzr = 2, .rs_lzq = 0, .rs_rvit = 0, .rs_e3s = -1, .rs_e3m = -1, .rs_only = 0, .rs_onlyt = 1000, .rs_hlmr = 0, .rs_hrcm = 0, .rs_warm = 0, .rs_qlp = 0, .rs_qlq = 4, .rs_seed = 0, .rs_seedd = 2, .rs_seedr = 0, .rs_seedm = 0, .rs_seedx = 0, .rs_seedt = 3, .rs_loc = 0, .rs_locd = 3, .rs_tdef = 5, .rs_vol = 0, .rs_volpv = 1, .rs_asym = 0, .rs_l2 = 0, .rs_l2d = 2, .rs_l2n = 300, .rs_l2c = 100, .rs_l2m = 3, .rs_l2x = 0, .rs_l2p = 2, .rs_razd = 0, .rs_se = 0, .rs_sete = 8, .rs_sem = 1, .rs_sed = 45, .rs_sedm = 25, .rs_sex = 4, .rs_sex2 = 8, .rs_semc = 1, .rs_seneg = 4, .rc = 0, .rc_ql = 0, .rc_lmr = 100, .rc_rt = 4, .rc_rd = 2, .rc_rh = 4096, .rc_ma = 6, .rc_mb = 10, .rc_fut = 500, .rc_raz = 10, .rc_razd = 11, .rc_se = 7, .rc_sem = 1, .rc_dx = 0, .soft_early = 0, .early_ply = 30, .rs_fast = 1,
+    .rs = 1, .rs_ql = 0, .rs_c5 = 0, .rs_lmr = 100, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 4096, .rs_mcp = 1, .rs_ma = 6, .rs_mb = 10, .rs_triv = 0, .rs_fut = 500, .rs_raz = 0, .rs_hist = 4096, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0, .rs_ext3 = 4, .rs_ext4 = 0, .rs_tact = 1, .rs_nm = 0, .rs_nmd = 3, .rs_fu = 0, .rs_rpol = 0, .rs_rcm = 4096, .rs_rhc = 0, .rs_rfu = 4096, .rs_rf3 = 0, .rs_rf4 = 0, .rs_hp = 0, .rs_hpd = 3, .rs_rshare = 0, .rs_rage = 0, .rs_rctx = 0, .rs_rfold = 0, .rs_tred = 0, .rs_tredm = 3, .rs_rcol = 0, .rs_rkill = 0, .rs_lz = 0, .rs_lzr = 2, .rs_lzq = 0, .rs_rvit = 0, .rs_e3s = -1, .rs_e3m = -1, .rs_only = 0, .rs_onlyt = 1000, .rs_hlmr = 0, .rs_hrcm = 0, .rs_warm = 0, .rs_qlp = 0, .rs_qlq = 4, .rs_seed = 0, .rs_seedd = 2, .rs_seedr = 0, .rs_seedm = 0, .rs_seedx = 0, .rs_seedt = 3, .rs_loc = 0, .rs_locd = 3, .rs_tdef = 5, .rs_vol = 0, .rs_volpv = 1, .rs_asym = 0, .rs_l2 = 0, .rs_l2d = 2, .rs_l2n = 300, .rs_l2c = 100, .rs_l2m = 3, .rs_l2x = 0, .rs_l2p = 2, .rs_razd = 0, .rs_se = 0, .rs_sete = 8, .rs_sem = 1, .rs_sed = 45, .rs_sedm = 25, .rs_sex = 4, .rs_sex2 = 8, .rs_semc = 1, .rs_seneg = 4, .rc = 0, .rc_ql = 0, .rc_lmr = 100, .rc_rt = 4, .rc_rd = 2, .rc_rh = 4096, .rc_ma = 6, .rc_mb = 10, .rc_fut = 500, .rc_raz = 10, .rc_razd = 11, .rc_se = 7, .rc_sem = 1, .rc_dx = 0, .rs_tz = 0, .rs_tzd = 2, .rs_tzn = 300, .rs_tzx = 4, .rs_tzr = 1, .rs_tzv = 0, .rs_tzvd = 6, .rs_tzvn = 2000, .ws_pct = 0, .ws_ver = 0, .ws_tact = 0, .ws_ext3 = 0, .ws_dmax = 60, .soft_early = 0, .early_ply = 30, .rs_fast = 1,
     .smp_pick = 1, .smp_solver = 0, .solver_own = 40, .solver_ms = 20, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
     .ns = 0, .ns_c3 = 4, .ns_c4 = 4, .ns_lk = 120, .ns_lmin = 2, .ns_r4 = 4, .ns_r3 = 4, .ns_rpv = 4, .ns_rimp = 2, .ns_rh = 0,
     .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0, .ns_qd = 0, .qs4 = 0, .ns_ql = 0, .ns_qlfull = 1, .ns_mt = 0, .ns_mtk = 100, .ns_root = 0,
@@ -644,6 +644,19 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "rc_se")) sp.rc_se = (int)v;
     else if (!strcmp(name, "rc_sem")) sp.rc_sem = (int)v;
     else if (!strcmp(name, "rc_dx")) sp.rc_dx = (int)v;
+    else if (!strcmp(name, "rs_tz")) sp.rs_tz = (int)v;
+    else if (!strcmp(name, "rs_tzd")) sp.rs_tzd = (int)v;
+    else if (!strcmp(name, "rs_tzn")) sp.rs_tzn = (int)v;
+    else if (!strcmp(name, "rs_tzx")) sp.rs_tzx = (int)v;
+    else if (!strcmp(name, "rs_tzr")) sp.rs_tzr = (int)v;
+    else if (!strcmp(name, "rs_tzv")) sp.rs_tzv = (int)v;
+    else if (!strcmp(name, "rs_tzvd")) sp.rs_tzvd = (int)v;
+    else if (!strcmp(name, "rs_tzvn")) sp.rs_tzvn = (int)v;
+    else if (!strcmp(name, "ws_pct")) sp.ws_pct = (int)v;
+    else if (!strcmp(name, "ws_ver")) sp.ws_ver = (int)v;
+    else if (!strcmp(name, "ws_tact")) sp.ws_tact = (int)v;
+    else if (!strcmp(name, "ws_ext3")) sp.ws_ext3 = (int)v;
+    else if (!strcmp(name, "ws_dmax")) sp.ws_dmax = (int)v;
     else if (!strcmp(name, "rs_qlq")) sp.rs_qlq = (int)v;
     else if (!strcmp(name, "dfpn_hinit")) g_dfpn_hinit = (int)v;
     else if (!strcmp(name, "soft_early")) sp.soft_early = (int)v;
@@ -2596,6 +2609,97 @@ static void root_duel(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, S
     }
 }
 
+// 案 FA: 勝ちを読む専用の探索 (THINKING_LOG 16.46)。本探索 rs を「三・四の手も削る」形 (ws_tact → rs_tact、ws_ext3 → rs_ext3) に
+// 切り替え、詰みの境の null window (勝ち以上か) で反復深化する。表なし Rapfi は三・四の手も削ることで長い勝ちを見つけており (部品を抜くと
+// 168→121/189)、G2 の本探索でも rs_tact=0 で 19〜31 手の勝ちが 3 秒で 500→578/753 になったが、本探索をその形にすると指し手は弱くなる。
+// そこで本探索は今のまま、勝ちの有無だけをこの形で読む。受け側の手は手数の枝刈りにかからない (best が負けの間は刈らない) ので、
+// 見つけた勝ちは受けを全部読んだ勝ち。手番側に勝ちがあれば 1 と勝ちの手を返す。ms ミリ秒 (または nodes ノード) まで
+long ws_stat[6];   // 呼んだ回数、勝ち、確かめた手の数、確かめで負けと分かった手、手を替えた回数、使ったノード
+static int ws_win(Ctx *c, Board *b, double ms, long nodes, int *move) {
+    int me = board_side(b), op = opp_color(me);
+    *move = -1;
+    if (ms < 1 && !nodes) return 0;
+    ws_stat[0]++;
+    int st = sp.rs_tact, se3 = sp.rs_ext3;
+    sp.rs_tact = sp.ws_tact, sp.rs_ext3 = sp.ws_ext3;
+    int hard0 = c->hard_ms, rd0 = c->root_depth;
+    long mx0 = c->max_nodes, n0 = c->nodes;
+    if (ms >= 1) c->hard_ms = (int)(now_ms() - c->t0 + ms);
+    if (nodes) c->max_nodes = c->nodes + nodes;
+    if (mx0 && (!c->max_nodes || c->max_nodes > mx0)) c->max_nodes = mx0;
+    c->stop = 0;
+    Move list[MAX_MOVES];
+    int op_threat = has_flex4(b, op);
+    TTData e;
+    int n = gen_moves(c, list, me, op, op_threat, tt_probe(b->hash, &e) ? e.move : -1, 0, 0, 0);
+    sort_moves(list, n);
+    int win = 0;
+    // 窓の全部で読む反復深化 (詰みの境の null window だけだと、置換表に最善手が残らず並びが悪い: 1/3 標本 90 万ノードで 56 対 89)
+    for (int d = 1; d <= sp.ws_dmax && !win && !c->stop; d++) {
+        c->root_depth = d;
+        c->seval[0] = evaluate(b);
+        int alpha = -SCORE_INF, beta = SCORE_INF, best = -SCORE_INF, bi = -1, searched = 0;
+        for (int i = 0; i < n && !c->stop; i++) {
+            int q = list[i].pos;
+            if (!legal(b, me, q)) continue;
+            c->mvty[0] = b->pat4[me][q] >= P4_BLOCK4 ? 3 : b->pat4[me][q] >= P4_FLEX3 ? 2 : b->pat4[op][q] >= P4_FLEX3 ? 1 : 0;
+            board_move(b, q);
+            int v;
+            if (searched == 0) v = -rs_pvs(c, -beta, -alpha, (d - 1) * RSU, 1, 1, 0);
+            else {
+                v = -rs_pvs(c, -alpha - 1, -alpha, (d - 1) * RSU, 1, 0, 1);
+                if (v > alpha && !c->stop) v = -rs_pvs(c, -beta, -alpha, (d - 1) * RSU, 1, 1, 0);
+            }
+            board_undo(b);
+            if (c->stop) break;
+            searched++;
+            if (v > best) best = v, bi = i;
+            if (v > alpha) alpha = v;
+        }
+        if (bi > 0) {
+            Move t = list[bi];
+            memmove(&list[1], &list[0], sizeof(Move) * bi);
+            list[0] = t;
+        }
+        if (bi >= 0 && best >= SCORE_WIN_MIN && !c->stop) win = 1, *move = list[0].pos;
+    }
+    ws_stat[5] += c->nodes - n0;
+    if (win) ws_stat[1]++;
+    sp.rs_tact = st, sp.rs_ext3 = se3;
+    c->hard_ms = hard0, c->root_depth = rd0, c->max_nodes = mx0, c->stop = 0;
+    return win;
+}
+
+// 案 FA の確かめ: 本探索で選んだ手を打った後、相手に勝ちがないかを勝ちを読む探索で調べ、勝ちがあれば次の候補 (前の反復の点の順) へ。
+// 候補ごとに残りの半分を使う。全部負けなら元の手のまま
+static void ws_verify(Ctx *c, Board *b, RootMove *root, int nr, double t_end, long n_end, SearchResult *res, int verbose) {
+    int cand[MAX_MOVES], nc = 0;
+    cand[nc++] = res->move;
+    for (int i = 0; i < nr; i++)
+        if (root[i].pos != res->move) cand[nc++] = root[i].pos;
+    for (int i = 0; i < nc && i < 8; i++) {
+        double left = t_end - now_ms();
+        long nleft = n_end ? n_end - c->nodes : 0;
+        if (n_end ? nleft < 100 : left < 2) return;
+        int last = i + 1 >= nc || i + 1 >= 8;
+        board_move(b, cand[i]);
+        int m, lose = ws_win(c, b, n_end ? 0 : (last ? left : left / 2), n_end ? (last ? nleft : nleft / 2) : 0, &m);
+        board_undo(b);
+        ws_stat[2]++;
+        if (lose) ws_stat[3]++;
+        if (verbose) fprintf(stderr, "ws verify %d,%d: %s\n", pos_x(cand[i]), pos_y(cand[i]), lose ? "opponent wins" : "no win found");
+        if (!lose) {
+            if (i > 0) {
+                ws_stat[4]++;
+                res->move = cand[i];
+                res->pvlen = 0;
+                res->reason = "ws-verified";
+            }
+            return;
+        }
+    }
+}
+
 // ルートの詰み探索 (自分の VCT の df-pn と αβ の脅威探索)。勝ちを見つけたら res に入れて 1 を返す
 static int root_solvers(Ctx *c, Board *b, int me, const SearchLimits *lim, long hard, int solve_ok, int *own_unknown, SearchResult *res) {
     int vmove;
@@ -2617,6 +2721,14 @@ static int root_solvers(Ctx *c, Board *b, int me, const SearchLimits *lim, long 
         res->move = tsr.move;
         res->score = SCORE_WIN - 20;
         res->reason = "ts";
+        return 1;
+    }
+    int wmove;
+    if (solve_ok && sp.ws_pct > 0 && !lim->ponder &&
+        ws_win(c, b, c->max_nodes ? 0 : hard * sp.ws_pct / 100.0, c->max_nodes ? c->max_nodes * sp.ws_pct / 100 : 0, &wmove) && wmove >= 0) {
+        res->move = wmove;
+        res->score = SCORE_WIN - 20;
+        res->reason = "ws";
         return 1;
     }
     if (lim->verbose) fprintf(stderr, "root solvers %.0f ms\n", now_ms() - c->t0);
@@ -2641,6 +2753,11 @@ static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *re
     // 選んだ手の確かめ (dfver_pct) の時間を探索の上限から取っておく
     if (sp.dfver_pct > 0 && lim->hard_ms > 0) c->hard_ms = lim->hard_ms * (100 - sp.dfver_pct) / 100;
     c->max_nodes = lim->max_nodes;
+    // 案 FA: 選んだ手の確かめ (ws_ver %) の時間・ノードを本探索から取っておく
+    if (sp.ws_ver > 0) {
+        if (lim->hard_ms > 0) c->hard_ms = c->hard_ms * (100 - sp.ws_ver) / 100;
+        if (lim->max_nodes) c->max_nodes = lim->max_nodes * (100 - sp.ws_ver) / 100;
+    }
     memset(res, 0, sizeof *res);
     res->move = -1;
     res->reason = "search";
@@ -2864,6 +2981,10 @@ static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *re
         trap_pick(c, b, root, nr, lim, res);
     if (sp.dfver_pct > 0 && lim->hard_ms > 0 && res->move >= 0 && res->score < SCORE_WIN_MIN)
         verify_move(c, b, op, root, nr, lim->hard_ms, res, lim->verbose);
+    if (sp.ws_ver > 0 && !lim->ponder && res->move >= 0 && res->score < SCORE_WIN_MIN && nr > 1) {
+        c->max_nodes = lim->max_nodes;
+        ws_verify(c, b, root, nr, c->t0 + (lim->hard_ms > 0 ? lim->hard_ms - sp.lts_margin : 1e9), lim->max_nodes, res, lim->verbose);
+    }
     if (sp.lts && !sp.dfver_pct && lim->hard_ms > 0 && !lim->ponder && res->move >= 0 && res->score < SCORE_WIN_MIN)
         late_solve(c, b, me, op, root, nr, lim, res, own_unknown);
     else if (c->dgated == 2 && !lim->ponder && res->move >= 0) {
