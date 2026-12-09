@@ -9,11 +9,13 @@
 //   S5 履歴 (rs_hist: 主の履歴の加減と 1 手前への応手の履歴)、S6 PV の扱い (rs_iir / rs_aimp / rs_ttext)
 #define RSU 4
 
-long rs_stat[10];   // 0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
+long rs_stat[12];   // 10 = 案 QN の null の読み、11 = 案 QN の延長。0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
 static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前の相手の手][この手] 応手の履歴
 static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
 static int16_t rs_rcm[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rcm: 位置によらない応手の履歴 [色][自分の形][相手の形][1 手前の相手の手からのずれ] (ずれを最後にすると、よく出る形の組の分が近くに集まりキャッシュに入りやすい。17 章)
-static uint8_t rs_nmp[MAX_THREADS][MAX_PLY + 2];      // その手数でパス (null move) をした印
+static uint8_t rs_nmp[MAX_THREADS][MAX_PLY + 2];
+static uint8_t rs_qth[MAX_THREADS][MAX_PLY + 2];      // 案 QN: その手数の節点で相手の 2 手目の脅威があった印
+static int rs_qnin[MAX_THREADS];                      // 案 QN: null の読みの中 (入れ子にしない)      // その手数でパス (null move) をした印
 static float rs_lmr_tab[64][64];
 static int rs_lmr_ok;
 static float rs_ln(float x) {
@@ -343,6 +345,31 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         rs_nmp[c->id][ply] = 0;
         if (c->stop) return 0;
         if (v >= beta) { rs_stat[7]++; return v >= SCORE_WIN_MIN ? beta : v; }
+    }
+
+    // 案 QN (16.54): 相手の静かな積み上げの検出。自分がパスして相手にもう 1 手打たせ (null move)、浅く読んで評価より rs_qnm 以上
+    // 下がるなら「相手に脅威がある」節点とする。rs_qna ビット 2: 2 手前の自分の節点には脅威がなかった (直前の相手の手が脅威を作った = 伸びた)
+    // 時だけ。脅威のある節点は rs_qnx だけ延長する (直前の相手の静かな手の後を深く読む)。入れ子の null の読みの中ではしない
+    if (ply < MAX_PLY) rs_qth[c->id][ply] = 0;
+    if (sp.rs_qn && excl < 0 && ply > 0 && !op_threat && !rs_qnin[c->id] && depth >= sp.rs_qnd * RSU && !rs_nmp[c->id][ply - 1] &&
+        eval > -SCORE_WIN_MIN + 2000 && eval < SCORE_WIN_MIN - 2000 && ply + 1 < MAX_PLY && (sp.rs_qn == 2 || !is_pv || 1)) {
+        int thr = eval - sp.rs_qnm;
+        c->natt[ply] = 0;
+        rs_qnin[c->id] = 1;
+        rs_nmp[c->id][ply] = 1;
+        board_pass(b);
+        int v = -rs_pvs(c, -thr, -thr + 1, depth - RSU - sp.rs_qnr, ply + 1, 0, 0);
+        board_pass(b);
+        rs_nmp[c->id][ply] = 0;
+        rs_qnin[c->id] = 0;
+        if (c->stop) return 0;
+        rs_stat[10]++;
+        int th = v < thr;
+        rs_qth[c->id][ply] = th;
+        if (th && (!(sp.rs_qna & 2) || ply < 2 || !rs_qth[c->id][ply - 2]) && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) {
+            depth += sp.rs_qnx;
+            rs_stat[11]++;
+        }
     }
 
     // S6: PV で置換表の手がなければ少し浅く
@@ -705,6 +732,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 長い勝ちは三・四も削る深い読みで見つかるが (16.46)、浅い読みでは三・四を削ると弱い。深い所・深い反復では削り、浅い所では削らない
             int tact_on = (sp.rs_tact & 1) && (!sp.rs_tactd || depth < sp.rs_tactd * RSU) && (!sp.rs_tactr || c->root_depth < sp.rs_tactr);
             if (((tact_on && (three || four || d4 >= sp.rs_tdef || (l2 && (sp.rs_l2m & 2)) || (tzon && sp.rs_tzr))) || ((sp.rs_tact == 1 || sp.rs_tact == 2) && op_threat)) && !(tbad && (sp.rs_tredm & 2))) r = 0;
+            // 案 RD (16.54): 根 (と根の子、rs_rdefp) では、相手の形が rs_rdef 以上の点をふさぐ手を削らない
+            // (崩れた手の 23/37 で Rapfi の手は相手の三・四の点をふさぐ手、G2 の手は 9/37。後ろに並ぶ受けの手が削られて値が低く見える)
+            if (sp.rs_rdef && ply <= sp.rs_rdefp && d4 >= sp.rs_rdef) r = 0;
             if (r > 0) rs_stat[5]++;
         }
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
