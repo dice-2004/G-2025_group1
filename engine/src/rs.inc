@@ -537,7 +537,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (!rs_lmr_ok) rs_lmr_init();
 
     // S3: 手数の枝刈りの手数
-    int mcp_lim = 1 << 30, hm_keep = 0, hm_lim = 1 << 30;   // hm_keep: 案 HM で打ち切るとき、自分の形がこれ以上 (pat4) の手も残す (0 = 四だけ)
+    int mcp_lim = 1 << 30, hm_keep = 0, hm_lim = 1 << 30;
+    // 案 HQ (16.57): 前の反復 (1〜2 段浅い読み) の置換表の上限が今の alpha より rs_tq 点以上下なら、この節点は「はっきり負けている all 節点」と見て、
+    // 2 手目以降の四でない手を rs_tqr/4 段多く削る (浅い読みの値を、切る (TT の値で返す) のではなく削りの強さに使う)
+    int hq = sp.rs_tq && !is_pv && tthit && ttflag == TT_UPPER && e.depth < depth && e.depth >= depth - sp.rs_wd &&
+             ttv > -SCORE_WIN_MIN && ttv < alpha - sp.rs_tq;   // hm_keep: 案 HM で打ち切るとき、自分の形がこれ以上 (pat4) の手も残す (0 = 四だけ)
     int opot = 0;   // 相手が三・四を作れる空点の数 (案 HD/HG/HK)
     if (sp.rs_mcpt || sp.rs_mcpk || sp.rs_qr) for (int k = P4_FLEX3; k <= P4_FLEX4; k++) opot += b->p4cnt[op][k];
     if (sp.rs_mcp && ply > 0) {
@@ -756,6 +760,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 静かな節点だけ Rapfi の形 (狭く・深く削る) にして、受けの要る節点は今の形のまま残す
             if (sp.rs_qr && opot < sp.rs_qrt && !four) r += sp.rs_qr;
             if (searched >= hm_lim && !four) r += sp.rs_wr;   // 案 HN
+            if (hq && !four) r += sp.rs_tqr;   // 案 HQ
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
