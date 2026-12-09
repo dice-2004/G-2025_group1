@@ -547,11 +547,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // 案 HD: 局面の脅威の状態で手数を替える。相手が三・四を作れる空点 (pat4 が活三以上) が rs_mcpt 個以上ある節点 (受けの手が要る節点) は
         // 今までの広い手数のまま、少ない節点 (静かな節点) だけ HA の手数で強く刈る (0 = いつも HA)
         int opot = 0;
-        if (sp.rs_mcpt) for (int k = P4_FLEX3; k <= P4_FLEX4; k++) opot += b->p4cnt[op][k];
+        if (sp.rs_mcpt || sp.rs_mcpk) for (int k = P4_FLEX3; k <= P4_FLEX4; k++) opot += b->p4cnt[op][k];
         if (sp.rs_mcpf == 1 && (!sp.rs_mcpt || opot < sp.rs_mcpt)) {
             static const int16_t mc13[64] = {0, 4, 5, 7, 9, 11, 13, 15, 17, 20, 22, 25, 28, 31, 33, 36, 39, 42, 45, 48, 52, 55, 58, 61, 65, 68, 72, 75, 79, 82, 86, 89, 93, 97, 100, 104, 108, 112, 116, 120, 123, 127, 131, 135, 139, 143, 148, 152, 156, 160, 164, 168, 173, 177, 181, 186, 190, 194, 199, 203, 207, 212, 216, 221};   // 3 + i^1.3 (i = 0 は 0)
             int m = mc13[depth / RSU < 63 ? depth / RSU : 63] * sp.rs_mcs / 100;
             if (!improving) m /= 2;
+            // 案 HG: HD の連続版。相手の三・四の点 1 個ごとに手数を rs_mcpk/10 手足す (今の 2 乗の手数を超えない)
+            if (sp.rs_mcpk) { m += sp.rs_mcpk * opot / 10; if (m > mcp_lim + 1) m = mcp_lim + 1; }
             mcp_lim = m - 1 < 1 ? 1 : m - 1;
         }
     }
