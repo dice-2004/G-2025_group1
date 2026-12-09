@@ -537,7 +537,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (!rs_lmr_ok) rs_lmr_init();
 
     // S3: 手数の枝刈りの手数
-    int mcp_lim = 1 << 30;
+    int mcp_lim = 1 << 30, hm_keep = 0, hm_lim = 1 << 30;   // hm_keep: 案 HM で打ち切るとき、自分の形がこれ以上 (pat4) の手も残す (0 = 四だけ)
     int opot = 0;   // 相手が三・四を作れる空点の数 (案 HD/HG/HK)
     if (sp.rs_mcpt || sp.rs_mcpk || sp.rs_qr) for (int k = P4_FLEX3; k <= P4_FLEX4; k++) opot += b->p4cnt[op][k];
     if (sp.rs_mcp && ply > 0) {
@@ -562,7 +562,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (sp.rs_wm && tthit && ttflag == TT_UPPER && e.wid > 0 && !is_pv && e.depth < depth && e.depth >= depth - sp.rs_wd) {
             int wl = e.wid - 1 + sp.rs_ws;
             if (wl < 1) wl = 1;
-            if (wl < mcp_lim) mcp_lim = wl;
+            if (sp.rs_wr) hm_lim = wl;   // 案 HN: 打ち切らずに、その順位より後ろの手を rs_wr/4 段多く削る
+            else if (wl < mcp_lim) mcp_lim = wl, hm_keep = sp.rs_wk;
         }
     }
     int ttpv = is_pv || (tthit && ttflag == TT_EXACT);
@@ -607,14 +608,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (l2) rs_stat[8]++;
         }
         // S3: 手数の枝刈り (勝ち筋が残っている間だけ。四は残す)
-        if (searched > 0 && best > -SCORE_WIN_MIN && !four && !(l2 && (sp.rs_l2m & 1)) && !(sp.rs_mcdk && d4 >= sp.rs_mcdk)) {
+        if (searched > 0 && best > -SCORE_WIN_MIN && !four && !(l2 && (sp.rs_l2m & 1)) && !(sp.rs_mcdk && d4 >= sp.rs_mcdk) && !(hm_keep && a4 >= hm_keep)) {
             if (searched >= mcp_lim && sp.rs_l2 && (sp.rs_l2m & 1)) { rs_stat[4]++; continue; }   // 案 EV: 後ろの VCF の脅しを残すため 1 手ずつ見る
             if (searched >= mcp_lim) {
                 // ここから先の四でない手はすべて読まない (searched と best は減らない)。残りを四だけに詰めて、
                 // 残りの手を 1 手ずつ選び直す手間 (手の数の 2 乗) をなくす。読む手と順番は同じ
                 int w = i;
                 for (int j = i; j < n; j++)
-                    if (b->pat4[me][list[j].pos] >= P4_BLOCK4 || (sp.rs_mcdk && b->pat4[op][list[j].pos] >= sp.rs_mcdk)) list[w++] = list[j];   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
+                    if (b->pat4[me][list[j].pos] >= P4_BLOCK4 || (sp.rs_mcdk && b->pat4[op][list[j].pos] >= sp.rs_mcdk) || (hm_keep && b->pat4[me][list[j].pos] >= hm_keep)) list[w++] = list[j];   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
                 rs_stat[4] += n - w;
                 n = w;
                 i--;
@@ -754,6 +755,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // Rapfi は残す手が少ないうえに、残した手も深く削る (all 節点の 1 手あたりの深さの減り 残り 6 で 2.4 手、G2 の HA では 1.5 手)。
             // 静かな節点だけ Rapfi の形 (狭く・深く削る) にして、受けの要る節点は今の形のまま残す
             if (sp.rs_qr && opot < sp.rs_qrt && !four) r += sp.rs_qr;
+            if (searched >= hm_lim && !four) r += sp.rs_wr;   // 案 HN
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
