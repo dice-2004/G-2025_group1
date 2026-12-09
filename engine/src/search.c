@@ -125,6 +125,16 @@ static int tt_probe(uint64_t key, TTData *out) {
 // 主記憶からの読み込みを済ませておく
 static inline void tt_prefetch(uint64_t key) { __builtin_prefetch(&tt[(key & tt_mask) * 2]); }
 
+static int tt_stat;              // 1 = 置換表の書き込みを数える (G2_VERBOSE の原因調べ用、木は同じ)
+static long tt_nst, tt_nev;       // 書き込みの数、生きているエントリ (今の世代・別の局面) を追い出した数
+static double tt_fill(void) {     // 先頭 2^16 バケットを数えて、今の世代のエントリの割合を出す
+    size_t n = tt_mask + 1 < 65536 ? tt_mask + 1 : 65536, live = 0;
+    for (size_t i = 0; i < n * 2; i++) {
+        uint64_t d = ld(&tt[i].data);
+        if (d_flag(d) && d_gen(d) == tt_gen) live++;
+    }
+    return 100.0 * live / (n * 2);
+}
 static _Thread_local int tl_nostore;   // 1 = このスレッドは置換表に書かない (smp_tt = 0 の補助スレッド。原因調べ用)
 static void tt_store(uint64_t key, int value, int move, int depth, int flag, int ply) {
     if (tl_nostore) return;
@@ -141,7 +151,12 @@ static void tt_store(uint64_t key, int value, int move, int depth, int flag, int
         int s1 = d_depth(d1) - (d_gen(d1) != tt_gen) * 64;
         slot = (s0 <= s1) ? 0 : 1;
         old = 0;
+        if (tt_stat) {
+            uint64_t dv = slot ? d1 : d0;
+            if (d_flag(dv) && d_gen(dv) == tt_gen) tt_nev++;
+        }
     }
+    if (tt_stat) tt_nst++;
     int same = m0 || m1;
     if (same && move < 0) move = d_move(old);   // 手の情報は残す
     if (same && d_gen(old) == tt_gen && depth < d_depth(old) - 2 && flag != TT_EXACT) return;
@@ -2029,7 +2044,8 @@ static void log_info(const Ctx *c, int depth, int score, const int *pv, int pvle
     fprintf(stderr, "depth %2d sel %2d score %6d nodes %9ld nps %8.0f time %6.0f pv", depth, c->seldepth, score, c->nodes,
             ms > 0 ? c->nodes / ms * 1000 : 0, ms);
     for (int i = 0; i < pvlen && i < 12; i++) fprintf(stderr, " %d,%d", pos_x(pv[i]), pos_y(pv[i]));
-    fprintf(stderr, "\n");
+    tt_stat = 1;
+    fprintf(stderr, " | tt fill %.1f%% stores %ld evict %ld\n", tt_fill(), tt_nst, tt_nev);
 }
 
 // Lazy SMP: 補助スレッドも同じ反復深化を (深さを少しずらして) 回し、置換表を通じて主スレッドを助ける
