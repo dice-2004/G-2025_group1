@@ -14,6 +14,9 @@ static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前�
 static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
 static int16_t rs_rcm[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rcm: 位置によらない応手の履歴 [色][自分の形][相手の形][1 手前の相手の手からのずれ] (ずれを最後にすると、よく出る形の組の分が近くに集まりキャッシュに入りやすい。17 章)
 static uint8_t rs_nmp[MAX_THREADS][MAX_PLY + 2];
+#ifdef G2_RDUMP
+double rs_eb[3][32][6];   // 診断 (16.55): [PV/cut/all][残りの深さ][入った・手の回しに来た・読んだ手・最初の読みの深さの減り (手)・beta 切り・1 手目で切り]
+#endif
 static uint8_t rs_qth[MAX_THREADS][MAX_PLY + 2];      // 案 QN: その手数の節点で相手の 2 手目の脅威があった印
 static int rs_qnin[MAX_THREADS];                      // 案 QN: null の読みの中 (入れ子にしない)      // その手数でパス (null move) をした印
 static float rs_lmr_tab[64][64];
@@ -248,6 +251,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     check_time(c);
     if (c->stop) return 0;
     if (ply > c->seldepth) c->seldepth = ply;
+#ifdef G2_RDUMP
+    const int eb_t = is_pv ? 0 : cut ? 1 : 2, eb_d = depth / RSU > 31 ? 31 : depth / RSU;
+    rs_eb[eb_t][eb_d][0]++;
+#endif
 
     if (b->p4cnt[me][P4_FIVE]) return SCORE_WIN - ply;
     if (b->nmoves >= b->size * b->size) return 0;
@@ -535,6 +542,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         mcp_lim = sp.rs_ma + sp.rs_mb * depth * depth / (RSU * RSU * 10);
         if (!improving) mcp_lim = mcp_lim * 2 / 3;
         if (mcp_lim < 2) mcp_lim = 2;
+        // 案 HA (16.55): 手数の枝刈りの手数を深さの 1.3 乗で伸ばす (今は 2 乗で、残り 4 手で 22 手・6 手で 42 手とほぼ刈らない)。
+        // 手数 = (3 + 残り手数^1.3) × rs_mcs/100、良くなっていない節点は半分。読んだ手がこの数 − 1 に達したら、四のほかは読まない
+        if (sp.rs_mcpf == 1) {
+            static const int16_t mc13[64] = {0, 4, 5, 7, 9, 11, 13, 15, 17, 20, 22, 25, 28, 31, 33, 36, 39, 42, 45, 48, 52, 55, 58, 61, 65, 68, 72, 75, 79, 82, 86, 89, 93, 97, 100, 104, 108, 112, 116, 120, 123, 127, 131, 135, 139, 143, 148, 152, 156, 160, 164, 168, 173, 177, 181, 186, 190, 194, 199, 203, 207, 212, 216, 221};   // 3 + i^1.3 (i = 0 は 0)
+            int m = mc13[depth / RSU < 63 ? depth / RSU : 63] * sp.rs_mcs / 100;
+            if (!improving) m /= 2;
+            mcp_lim = m - 1 < 1 ? 1 : m - 1;
+        }
     }
     int ttpv = is_pv || (tthit && ttflag == TT_EXACT);
     int vmax = -(1 << 30);   // rs_rpol: 候補の形の点の最大 (削りを点の差で増やす)
@@ -552,6 +567,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int rd_fc = 3;
 #endif
     int quiet_tried[MAX_MOVES], nq = 0;
+#ifdef G2_RDUMP
+    rs_eb[eb_t][eb_d][1]++;
+#endif
     int lastown = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     for (int i = 0; i < n; i++) {
         if (i == 0 && top >= 0) {
@@ -780,6 +798,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (c->stop) return 0;
         searched++;
 #ifdef G2_RDUMP
+        rs_eb[eb_t][eb_d][2]++;
+        rs_eb[eb_t][eb_d][3] += (double)(depth - (searched == 1 ? nd : nd - r)) / RSU;
         int rd_cat = four ? 0 : three ? 1 : defend ? 2 : 3;
         if (searched == 1) rd_fc = rd_cat;
 #endif
@@ -794,6 +814,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 }
                 if (v >= beta) {
 #ifdef G2_RDUMP
+                    rs_eb[eb_t][eb_d][4]++; rs_eb[eb_t][eb_d][5] += searched == 1;
                     if (depth >= 2 * RSU && depth < 4 * RSU && ttmove < 0) { extern long rd_cat2[4][4]; rd_cat2[rd_fc][rd_cat] += searched > 1; }
                     if (depth >= 2 * RSU) { extern long rd_cut[6][4]; long *k = rd_cut[(ttmove >= 0) * 3 + (depth >= 8 * RSU ? 2 : depth >= 4 * RSU)]; k[0]++; k[1] += searched == 1; k[2] += searched <= 3; k[3] += searched; }
 #endif
