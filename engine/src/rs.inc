@@ -845,6 +845,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     int pv0 = -rs_pvs(c, -pa - 1, -pa, sp.rs_pp * RSU, ply + 1, 0, 1);
                     if (!c->stop && pv0 <= pa) v = pv0, hp_done = 1;
                 }
+                // 案 HW (16.59): 順位より後ろの三・受けの手は rs_wy/4 段多く削って、alpha − rs_wym の窓で読む。
+                // その窓を超えたら (惜しい値なら) 普段の削りで読み直す。深く削っても、効く三・受けは読み直しで拾う
+                if (!hp_done && sp.rs_wy && searched >= hm_lim && !four && (three || defend) && !is_pv && nd - r - sp.rs_wy >= RSU && alpha > -SCORE_WIN_MIN + sp.rs_wym) {
+                    int wa = alpha - sp.rs_wym;
+                    int wv = -rs_pvs(c, -wa - 1, -wa, nd - r - sp.rs_wy, ply + 1, 0, 1);
+                    if (!c->stop && wv <= wa) v = wv, hp_done = 1;
+                }
                 if (!hp_done) v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
                 if (v > alpha && r > 0 && !c->stop) { rs_stat[6]++; v = -rs_pvs(c, -alpha - 1, -alpha, nd, ply + 1, 0, !cut); }
                 if (is_pv && v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, 1, 0);
