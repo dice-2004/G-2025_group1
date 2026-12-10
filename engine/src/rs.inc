@@ -15,7 +15,8 @@ static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前�
 static int16_t rs_rcm[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rcm: 位置によらない応手の履歴 [色][自分の形][相手の形][1 手前の相手の手からのずれ] (ずれを最後にすると、よく出る形の組の分が近くに集まりキャッシュに入りやすい。17 章)
 static uint8_t rs_nmp[MAX_THREADS][MAX_PLY + 2];
 #ifdef G2_RDUMP
-double rs_eb[3][32][6];   // 診断 (16.55): [PV/cut/all][残りの深さ][入った・手の回しに来た・読んだ手・最初の読みの深さの減り (手)・beta 切り・1 手目で切り]
+double rs_eb[3][32][6];
+double rs_hn[32][6];   // 診断 (16.58): all 節点 x 残りの深さ: 回した数・置換表あり・HN あり・読んだ手・HN の順位より後ろの手・置換表の深さの差の和   // 診断 (16.55): [PV/cut/all][残りの深さ][入った・手の回しに来た・読んだ手・最初の読みの深さの減り (手)・beta 切り・1 手目で切り]
 #endif
 static uint8_t rs_qth[MAX_THREADS][MAX_PLY + 2];      // 案 QN: その手数の節点で相手の 2 手目の脅威があった印
 static int rs_qnin[MAX_THREADS];                      // 案 QN: null の読みの中 (入れ子にしない)      // その手数でパス (null move) をした印
@@ -247,6 +248,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         return ns_ql(c, alpha, beta, ply, RS_QL, 0, 0);
     }
     c->nodes++;
+    if (ply < MAX_PLY) c->vid[ply]++;
     rs_stat[0]++;
     check_time(c);
     if (c->stop) return 0;
@@ -573,6 +575,12 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (sp.rs_wr) hm_lim = wl;   // 案 HN: 打ち切らずに、その順位より後ろの手を rs_wr/4 段多く削る
             else if (wl < mcp_lim) mcp_lim = wl, hm_keep = sp.rs_wk;
         }
+        // 案 HT (16.58): 末端近くの all 節点は前の反復の記憶 (置換表の順位) がない (残り 0〜1 手で 7〜28%)。
+        // 同じ祖父母の下で直前に終わった all 節点 (いとこ: 祖父母の手と親の手だけが違う局面) の「惜しかった手の順位」を借りて HN と同じに削る
+        if (sp.rs_ht && hm_lim == (1 << 30) && !is_pv && ply >= 2 && ply < MAX_PLY && depth <= sp.rs_ht * RSU && c->sib_gp[ply] == c->vid[ply - 2]) {
+            int wl = c->sib_cw[ply] + sp.rs_ws + sp.rs_htx;
+            hm_lim = wl < 1 ? 1 : wl;
+        }
     }
     int ttpv = is_pv || (tthit && ttflag == TT_EXACT);
     int vmax = -(1 << 30);   // rs_rpol: 候補の形の点の最大 (削りを点の差で増やす)
@@ -592,6 +600,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int quiet_tried[MAX_MOVES], nq = 0;
 #ifdef G2_RDUMP
     rs_eb[eb_t][eb_d][1]++;
+    if (eb_t == 2) { rs_hn[eb_d][0]++; rs_hn[eb_d][1] += tthit; rs_hn[eb_d][2] += hm_lim < (1 << 30); if (tthit) rs_hn[eb_d][5] += (double)(depth - e.depth) / RSU; }
 #endif
     int lastown = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     for (int i = 0; i < n; i++) {
@@ -631,6 +640,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
             if (sp.rs_triv && trivial && depth < sp.rs_triv * RSU) { rs_stat[4]++; continue; }
         }
+        // 案 HU (16.58): HN の順位より rs_wq − 1 手以上後ろの手で、自分の三・四も作らず、相手の三以上の点もふさがない静かな手は読まない
+        // (HM は順位より後ろを三も含めて打ち切って負けた。三と受けは HN の削りで残し、静かな手だけを順位で打ち切る)
+        if (sp.rs_wq && searched > 0 && searched >= hm_lim + sp.rs_wq - 1 && best > -SCORE_WIN_MIN && !four && a4 < P4_FLEX3 && d4 < P4_FLEX3) { rs_stat[4]++; continue; }
         // 案 GJ: 同じ線の脅威の重複を読まない。残り rs_dd 手未満の PV でない節点で、ただの三 (P4_FLEX3) かただの四 (P4_BLOCK4) を作る手は、
         // 同じ向きの同じ線の 4 マス以内で、もう読んで切れなかった同じ種類の脅威の手があれば読まない
         // (同じ線に三を作る場所が 2〜3 通りあり、1 つが切れないなら他もまず切れない。浅い所で読む手の大半は三・四・ふさぐ手、16.51)
@@ -689,6 +701,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (a4 != P4_FLEX3 && sp.rs_e3m >= 0) ext = sp.rs_e3m;
             }
             if (four && sp.rs_ext4 > ext) ext = sp.rs_ext4;
+            // 案 HV (16.58): HN の順位より後ろの三 (前の反復で争いのなかった三) は延長しない (rs_wx = 1)
+            if (sp.rs_wx && three && !four && searched >= hm_lim && !is_pv) ext = 0;
         }
         // 案 EF: 種を rs_seedt 点以上増やす静かな手 (次に両取りを作れる準備の手) は rs_seedx だけ延長する
         if (seedon && sp.rs_seedx && !four && !three && list[i].seed >= sp.rs_seedt && sp.rs_seedx > ext &&
@@ -774,6 +788,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // alpha を超えたものだけ読み直す。今は削りが「1 手は残す」なので、残り 2 手の節点の手はすべて 1 手の読みになる)
             if (sp.rs_lf && depth < sp.rs_lf * RSU && !is_pv && !four && (sp.rs_lfa & 2 || (!three && !defend)) && searched >= 1 &&
                 (r > 0 || ((sp.rs_lfa & 1) && depth >= 2 * RSU))) r = nd;   // rs_lfa ビット 2: 三・ふさぐ手も
+            // 案 HT (16.58): 浅い節点 (残り rs_htl 手未満) では、順位 (置換表か、いとこ節点の) より後ろの手は葉まで削る (評価だけで見て、alpha を超えたら読み直す)。
+            // 「1 手は残す」の決まりで、残り 2 手未満の節点では HN の削りが効かないため。rs_htt = 1 なら三も、0 なら三は今まで通り
+            if (sp.rs_htl && depth < sp.rs_htl * RSU && !is_pv && !four && searched >= hm_lim && (sp.rs_htt || !three)) r = nd;
             // 案 EL: 受けの手を削らない扱いは、相手のその点の形が rs_tdef 以上の時だけ (既定 P4_FLEX3 = 今まで通り。Rapfi は受けの手も削る、10.12)
             // 攻めの手 (三・四) と受けの手、相手の活三がある節点の手は削らない (rs_tact: 1 = 全部、2 = 相手の活三の節点だけ)
             // (rs_tact=3: 三・四・受けの手だけ削らない。相手の活三への遠い受けは削る)
@@ -820,7 +837,15 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (searched == 0) {
                 v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, is_pv, !cut && !is_pv);
             } else {
-                v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
+                // 案 HP (16.58): 前の反復で争いのなかった順位より後ろの手 (HN) は、まず rs_pp 段の浅い読みで alpha - rs_pm を超えるかだけ見る。
+                // 超えなければ (浅く読んでもはっきり悪いままなら) その値で済ませ、超えたときだけ普段の削った読みをする
+                int hp_done = 0;
+                if (sp.rs_pp && searched >= hm_lim && !four && !is_pv && nd - r > (sp.rs_pp + 1) * RSU && alpha > -SCORE_WIN_MIN + sp.rs_pm) {
+                    int pa = alpha - sp.rs_pm;
+                    int pv0 = -rs_pvs(c, -pa - 1, -pa, sp.rs_pp * RSU, ply + 1, 0, 1);
+                    if (!c->stop && pv0 <= pa) v = pv0, hp_done = 1;
+                }
+                if (!hp_done) v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
                 if (v > alpha && r > 0 && !c->stop) { rs_stat[6]++; v = -rs_pvs(c, -alpha - 1, -alpha, nd, ply + 1, 0, !cut); }
                 if (is_pv && v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, 1, 0);
             }
@@ -831,6 +856,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (sp.rs_wm && v > alpha0 - sp.rs_wm) hm_cw = searched;   // 案 HM: 惜しかった手の最後の順位
 #ifdef G2_RDUMP
         rs_eb[eb_t][eb_d][2]++;
+        if (eb_t == 2) { rs_hn[eb_d][3]++; rs_hn[eb_d][4] += searched > hm_lim; }
         rs_eb[eb_t][eb_d][3] += (double)(depth - (searched == 1 ? nd : nd - r)) / RSU;
         int rd_cat = four ? 0 : three ? 1 : defend ? 2 : 3;
         if (searched == 1) rd_fc = rd_cat;
@@ -912,6 +938,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int flag = best >= beta ? TT_LOWER : (best > alpha0 ? TT_EXACT : TT_UPPER);
     int hr_st = sp.rs_sv && tthit && e.depth < depth && e.depth >= depth - sp.rs_wd && ttflag == flag && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN &&
                 best > -SCORE_WIN_MIN && best < SCORE_WIN_MIN && (best - ttv < sp.rs_sv && ttv - best < sp.rs_sv);
+    if (sp.rs_ht && excl < 0 && flag == TT_UPPER && !is_pv && searched > 0 && ply >= 2 && ply < MAX_PLY) c->sib_gp[ply] = c->vid[ply - 2], c->sib_cw[ply] = hm_cw;
     if (excl < 0) tt_store_w(b->hash, best, bestmove, depth, flag, ply, (sp.rs_wm && flag == TT_UPPER && searched > 0 ? (hm_cw + 1 > 255 ? 255 : hm_cw + 1) : 0) | hr_st << 8);
     return best;
 }
