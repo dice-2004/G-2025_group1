@@ -764,6 +764,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 静かな節点だけ Rapfi の形 (狭く・深く削る) にして、受けの要る節点は今の形のまま残す
             if (sp.rs_qr && opot < sp.rs_qrt && !four) r += sp.rs_qr;
             if (searched >= hm_lim && !four) r += sp.rs_wr;   // 案 HN
+            else if (hm_lim < (1 << 30) && sp.rs_wl) r -= sp.rs_wl;   // 案 HS: 前の反復で惜しかった順位までの手は rs_wl/4 段少なく削る
             if (hq && !four) r += sp.rs_tqr;   // 案 HQ
             if (!four) r += hr_adj;   // 案 HR
             if (r < -RSU) r = -RSU;
