@@ -42,7 +42,7 @@ typedef struct {
 } TTEntry;
 
 typedef struct {
-    int value, move, depth, flag, wid;   // wid: 案 HM (all 節点で「惜しかった手」が何手目までか + 1、0 = 不明。data の上位 8 ビット)
+    int value, move, depth, flag, wid, stab;   // stab: 案 HR (前の 2 回の読みで値と種類が変わらなかった節点 = 1)   // wid: 案 HM (all 節点で「惜しかった手」が何手目までか + 1、0 = 不明。data の上位 8 ビット)
 } TTData;
 
 enum { TT_NONE = 0, TT_UPPER = 1, TT_LOWER = 2, TT_EXACT = 3 };
@@ -100,7 +100,7 @@ static int value_from_tt(int v, int ply) {
 static inline int d_value(uint64_t d) { return (int16_t)(d & 0xFFFF); }
 static inline int d_move(uint64_t d) { return (int16_t)(d >> 16 & 0xFFFF); }
 static inline int d_depth(uint64_t d) { return (int8_t)(d >> 32 & 0xFF); }
-static inline int d_flag(uint64_t d) { return (int)(d >> 40 & 0xFF); }
+static inline int d_flag(uint64_t d) { return (int)(d >> 40 & 0x3); }   // ビット 42: 案 HR の安定の印
 static inline int d_gen(uint64_t d) { return (int)(d >> 48 & 0xFF); }
 
 static inline uint64_t ld(const uint64_t *p) { return __atomic_load_n(p, __ATOMIC_RELAXED); }
@@ -116,6 +116,7 @@ static int tt_probe(uint64_t key, TTData *out) {
             out->depth = d_depth(d);
             out->flag = d_flag(d);
             out->wid = (int)(d >> 56);
+            out->stab = (int)(d >> 42 & 1);
             return 1;
         }
     }
@@ -166,7 +167,7 @@ static void tt_store_w(uint64_t key, int value, int move, int depth, int flag, i
     if (depth < -100) depth = -100;
     if (depth > 100) depth = 100;
     uint64_t d = (uint64_t)(uint16_t)value_to_tt(value, ply) | (uint64_t)(uint16_t)move << 16 |
-                 (uint64_t)(uint8_t)depth << 32 | (uint64_t)(uint8_t)flag << 40 | (uint64_t)tt_gen << 48 | (uint64_t)(uint8_t)(wid > 255 ? 255 : wid) << 56;
+                 (uint64_t)(uint8_t)depth << 32 | (uint64_t)(uint8_t)flag << 40 | (uint64_t)tt_gen << 48 | (uint64_t)(uint8_t)((wid & 0xFF) > 255 ? 255 : (wid & 0xFF)) << 56 | (uint64_t)(wid >> 8 & 1) << 42;   // wid のビット 8 = 案 HR の安定の印
     st(&e[slot].key, key ^ d);
     st(&e[slot].data, d);
 }
@@ -462,7 +463,7 @@ static struct {
     int rs_gap, rs_gapd;  // 案 GE: 残り rs_gapd 手未満の PV でない節点で、形の点が候補の最大より rs_gap 以上低い四でない手を読まない (0 = 使わない)
     int rs_tc, rs_tcm;  // 案 GF/GI: 残り rs_tc 手未満の PV でない節点で、1 手目の後は脅威の手 (四・三・ふさぐ手) だけ読む。1 手目が alpha − rs_tcm 未満の時だけ (0 = 使わない)
     int rs_lf, rs_lfa;  // 案 GH: 残り rs_lf 手未満の節点で、削る静かな手は葉まで削る (rs_lfa = 1 なら削りのない残り 2 手の節点でも 2 手目以降を葉で見る)
-    int rs_mcpf, rs_mcs, rs_mcpt, rs_mcdk, rs_mcpk, rs_qr, rs_qrt, rs_wm, rs_ws, rs_wd, rs_wk, rs_wr, rs_tq, rs_tqr;   // rs_tq/rs_tqr: 案 HQ (浅い読みの上限が alpha より rs_tq 点下なら rs_tqr/4 段多く削る)   // rs_wm/ws/wd/wr: 案 HM/HN (既定 HN: rs_wm=200, rs_wr=4。16.56。rs_wr = 0 なら HM で打ち切る。幅の記憶: 惜しいの幅 rs_wm 点、余裕 rs_ws 手、前の読みが rs_wd/4 手浅いまで使う)   // rs_qr/rs_qrt: 案 HK (静かな節点で 2 手目以降を rs_qr/4 手多く削る)   // rs_mcpk: 案 HG (相手の三・四の点 1 個ごとに HA の手数を rs_mcpk/10 手足す)   // rs_mcdk: 案 HF (手数を超えても、相手の形が rs_mcdk 以上の点をふさぐ手は四と同じく残す、0 = 残さない)   // rs_mcpt: 案 HD (相手の三・四の点がこの数以上の節点は HA を使わない、0 = いつも)   // 案 HA: 手数の枝刈りの式 (0 = 今の 2 乗、1 = 深さの 1.3 乗で半分) と倍率 (%)
+    int rs_mcpf, rs_mcs, rs_mcpt, rs_mcdk, rs_mcpk, rs_qr, rs_qrt, rs_wm, rs_ws, rs_wd, rs_wk, rs_wr, rs_tq, rs_tqr, rs_sv, rs_sr, rs_su;   // rs_sv/sr/su: 案 HR (前の読みとの値の差が rs_sv 点未満で種類も同じなら安定。安定なら rs_sr/4 段多く、不安定なら rs_su/4 段少なく削る)   // rs_tq/rs_tqr: 案 HQ (浅い読みの上限が alpha より rs_tq 点下なら rs_tqr/4 段多く削る)   // rs_wm/ws/wd/wr: 案 HM/HN (既定 HN: rs_wm=200, rs_wr=4。16.56。rs_wr = 0 なら HM で打ち切る。幅の記憶: 惜しいの幅 rs_wm 点、余裕 rs_ws 手、前の読みが rs_wd/4 手浅いまで使う)   // rs_qr/rs_qrt: 案 HK (静かな節点で 2 手目以降を rs_qr/4 手多く削る)   // rs_mcpk: 案 HG (相手の三・四の点 1 個ごとに HA の手数を rs_mcpk/10 手足す)   // rs_mcdk: 案 HF (手数を超えても、相手の形が rs_mcdk 以上の点をふさぐ手は四と同じく残す、0 = 残さない)   // rs_mcpt: 案 HD (相手の三・四の点がこの数以上の節点は HA を使わない、0 = いつも)   // 案 HA: 手数の枝刈りの式 (0 = 今の 2 乗、1 = 深さの 1.3 乗で半分) と倍率 (%)
     int f3_opw, f3_opb;   // 案 CW (16.54): 根の手番が白/黒の時だけ評価の cnt_f3_op (相手の活三の点の数の減点) をこの値にする (-1 = 変えない)
     int rs_rdef, rs_rdefp;   // 案 RD: 根 (から rs_rdefp 手) で相手の形が rs_rdef 以上の点の受けを削らない (0 = 使わない)
     int rs_qn, rs_qnd, rs_qnm, rs_qnr, rs_qnx, rs_qna;   // 案 QN: 相手のパス後 2 手目の脅威 (null の読み) が出た節点を延長 (THINKING_LOG 16.54)
@@ -529,7 +530,7 @@ static struct {
     .l3x = 0, .l3x_depth = 3, .l3x_min = 1, .l3x_top = 4, .l3x_ext = 1, .l3x_w = 1 << 20,
     .qfit = 0, .qfit_depth = 3, .qkeep = 0, .qkeep_min = 0, .qpot = 0, .qpot_depth = 3, .qpot_w = 1000, .qpot_tact = 99, .probcut = 0, .pc_depth = 5, .pc_margin = 300, .pc_red = 3, .pc_moves = 3, .def_scale = 52, .lmr_tact = 0, .ttfirst = 1, .tfut = 0, .tfut_margin = 600,
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
-    .rs = 1, .rs_ql = 0, .rs_c5 = 0, .rs_lmr = 100, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 4096, .rs_mcp = 1, .rs_ma = 6, .rs_mb = 10, .rs_triv = 0, .rs_fut = 500, .rs_raz = 0, .rs_hist = 4096, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0, .rs_ext3 = 4, .rs_ext4 = 0, .rs_tact = 0, .rs_nm = 0, .rs_nmd = 3, .rs_fu = 0, .rs_rpol = 0, .rs_rcm = 4096, .rs_rhc = 0, .rs_rfu = 4096, .rs_rf3 = 0, .rs_rf4 = 0, .rs_hp = 0, .rs_hpd = 3, .rs_rshare = 0, .rs_rage = 0, .rs_rctx = 0, .rs_rfold = 0, .rs_tred = 0, .rs_tredm = 3, .rs_rcol = 0, .rs_rkill = 0, .rs_lz = 0, .rs_lzr = 2, .rs_lzq = 0, .rs_rvit = 0, .rs_e3s = -1, .rs_e3m = -1, .rs_only = 0, .rs_onlyt = 1000, .rs_hlmr = 0, .rs_hrcm = 0, .rs_warm = 0, .rs_qlp = 0, .rs_qlq = 4, .rs_seed = 0, .rs_seedd = 2, .rs_seedr = 0, .rs_seedm = 0, .rs_seedx = 0, .rs_seedt = 3, .rs_loc = 0, .rs_locd = 3, .rs_tdef = 5, .rs_vol = 0, .rs_volpv = 1, .rs_asym = 0, .rs_l2 = 0, .rs_l2d = 2, .rs_l2n = 300, .rs_l2c = 100, .rs_l2m = 3, .rs_l2x = 0, .rs_l2p = 2, .rs_razd = 0, .rs_se = 0, .rs_sete = 8, .rs_sem = 1, .rs_sed = 45, .rs_sedm = 25, .rs_sex = 4, .rs_sex2 = 8, .rs_semc = 1, .rs_seneg = 4, .rc = 0, .rc_ql = 0, .rc_lmr = 100, .rc_rt = 4, .rc_rd = 2, .rc_rh = 4096, .rc_ma = 6, .rc_mb = 10, .rc_fut = 500, .rc_raz = 10, .rc_razd = 11, .rc_se = 7, .rc_sem = 1, .rc_dx = 0, .rs_tz = 0, .rs_tzd = 2, .rs_tzn = 300, .rs_tzx = 4, .rs_tzr = 1, .rs_tzv = 0, .rs_tzvd = 6, .rs_tzvn = 2000, .ws_pct = 0, .ws_ver = 0, .ws_tact = 0, .ws_ext3 = 0, .ws_dmax = 60, .rs_tactd = 0, .rs_tactr = 0, .soft_early = 0, .early_ply = 30, .rs_fast = 1, .rs_kb = 4096, .rs_po = 0, .rs_pod = 3, .rs_f4d = 0, .rs_f4dd = 3, .rs_gap = 0, .rs_gapd = 3, .rs_tc = 0, .rs_tcm = -100000, .rs_lf = 0, .rs_lfa = 0, .rs_dd = 0, .rs_mcpf = 0, .rs_mcs = 100, .rs_mcpt = 0, .rs_mcdk = 0, .rs_mcpk = 0, .rs_qr = 0, .rs_qrt = 4, .rs_wm = 200, .rs_ws = 2, .rs_wd = 8, .rs_wk = 0, .rs_wr = 4, .rs_tq = 0, .rs_tqr = 4, .f3_opw = -1, .f3_opb = -1, .rs_rdef = 0, .rs_rdefp = 0, .rs_qn = 0, .rs_qnd = 4, .rs_qnm = 300, .rs_qnr = 12, .rs_qnx = 4, .rs_qna = 0,
+    .rs = 1, .rs_ql = 0, .rs_c5 = 0, .rs_lmr = 100, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 4096, .rs_mcp = 1, .rs_ma = 6, .rs_mb = 10, .rs_triv = 0, .rs_fut = 500, .rs_raz = 0, .rs_hist = 4096, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0, .rs_ext3 = 4, .rs_ext4 = 0, .rs_tact = 0, .rs_nm = 0, .rs_nmd = 3, .rs_fu = 0, .rs_rpol = 0, .rs_rcm = 4096, .rs_rhc = 0, .rs_rfu = 4096, .rs_rf3 = 0, .rs_rf4 = 0, .rs_hp = 0, .rs_hpd = 3, .rs_rshare = 0, .rs_rage = 0, .rs_rctx = 0, .rs_rfold = 0, .rs_tred = 0, .rs_tredm = 3, .rs_rcol = 0, .rs_rkill = 0, .rs_lz = 0, .rs_lzr = 2, .rs_lzq = 0, .rs_rvit = 0, .rs_e3s = -1, .rs_e3m = -1, .rs_only = 0, .rs_onlyt = 1000, .rs_hlmr = 0, .rs_hrcm = 0, .rs_warm = 0, .rs_qlp = 0, .rs_qlq = 4, .rs_seed = 0, .rs_seedd = 2, .rs_seedr = 0, .rs_seedm = 0, .rs_seedx = 0, .rs_seedt = 3, .rs_loc = 0, .rs_locd = 3, .rs_tdef = 5, .rs_vol = 0, .rs_volpv = 1, .rs_asym = 0, .rs_l2 = 0, .rs_l2d = 2, .rs_l2n = 300, .rs_l2c = 100, .rs_l2m = 3, .rs_l2x = 0, .rs_l2p = 2, .rs_razd = 0, .rs_se = 0, .rs_sete = 8, .rs_sem = 1, .rs_sed = 45, .rs_sedm = 25, .rs_sex = 4, .rs_sex2 = 8, .rs_semc = 1, .rs_seneg = 4, .rc = 0, .rc_ql = 0, .rc_lmr = 100, .rc_rt = 4, .rc_rd = 2, .rc_rh = 4096, .rc_ma = 6, .rc_mb = 10, .rc_fut = 500, .rc_raz = 10, .rc_razd = 11, .rc_se = 7, .rc_sem = 1, .rc_dx = 0, .rs_tz = 0, .rs_tzd = 2, .rs_tzn = 300, .rs_tzx = 4, .rs_tzr = 1, .rs_tzv = 0, .rs_tzvd = 6, .rs_tzvn = 2000, .ws_pct = 0, .ws_ver = 0, .ws_tact = 0, .ws_ext3 = 0, .ws_dmax = 60, .rs_tactd = 0, .rs_tactr = 0, .soft_early = 0, .early_ply = 30, .rs_fast = 1, .rs_kb = 4096, .rs_po = 0, .rs_pod = 3, .rs_f4d = 0, .rs_f4dd = 3, .rs_gap = 0, .rs_gapd = 3, .rs_tc = 0, .rs_tcm = -100000, .rs_lf = 0, .rs_lfa = 0, .rs_dd = 0, .rs_mcpf = 0, .rs_mcs = 100, .rs_mcpt = 0, .rs_mcdk = 0, .rs_mcpk = 0, .rs_qr = 0, .rs_qrt = 4, .rs_wm = 200, .rs_ws = 2, .rs_wd = 8, .rs_wk = 0, .rs_wr = 4, .rs_tq = 0, .rs_tqr = 4, .rs_sv = 0, .rs_sr = 2, .rs_su = 0, .f3_opw = -1, .f3_opb = -1, .rs_rdef = 0, .rs_rdefp = 0, .rs_qn = 0, .rs_qnd = 4, .rs_qnm = 300, .rs_qnr = 12, .rs_qnx = 4, .rs_qna = 0,
     .smp_pick = 1, .smp_solver = 0, .solver_own = 40, .solver_ms = 20, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
     .ns = 0, .ns_c3 = 4, .ns_c4 = 4, .ns_lk = 120, .ns_lmin = 2, .ns_r4 = 4, .ns_r3 = 4, .ns_rpv = 4, .ns_rimp = 2, .ns_rh = 0,
     .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0, .ns_qd = 0, .qs4 = 0, .ns_ql = 0, .ns_qlfull = 1, .ns_mt = 0, .ns_mtk = 100, .ns_root = 0,
@@ -706,6 +707,9 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "rs_wr")) sp.rs_wr = (int)v;
     else if (!strcmp(name, "rs_tq")) sp.rs_tq = (int)v;
     else if (!strcmp(name, "rs_tqr")) sp.rs_tqr = (int)v;
+    else if (!strcmp(name, "rs_sv")) sp.rs_sv = (int)v;
+    else if (!strcmp(name, "rs_sr")) sp.rs_sr = (int)v;
+    else if (!strcmp(name, "rs_su")) sp.rs_su = (int)v;
     else if (!strcmp(name, "f3_opw")) sp.f3_opw = (int)v;
     else if (!strcmp(name, "f3_opb")) sp.f3_opb = (int)v;
     else if (!strcmp(name, "rs_rdef")) sp.rs_rdef = (int)v;

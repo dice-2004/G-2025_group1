@@ -540,6 +540,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int mcp_lim = 1 << 30, hm_keep = 0, hm_lim = 1 << 30;
     // 案 HQ (16.57): 前の反復 (1〜2 段浅い読み) の置換表の上限が今の alpha より rs_tq 点以上下なら、この節点は「はっきり負けている all 節点」と見て、
     // 2 手目以降の四でない手を rs_tqr/4 段多く削る (浅い読みの値を、切る (TT の値で返す) のではなく削りの強さに使う)
+    // 案 HR (16.57): 反復の間の安定。前の読み (1〜2 段浅い) と、その前の読みで値の差が rs_sv 点未満・種類 (上限・下限・正確) が同じだった節点は
+    // 置換表に安定の印がある。安定な節点は 2 手目以降を rs_sr/4 段多く、印のない (前の読みで値が動いた) 節点は rs_su/4 段少なく削る
+    int hr_on = sp.rs_sv && !is_pv && tthit && e.depth < depth && e.depth >= depth - sp.rs_wd;
+    int hr_adj = !hr_on ? 0 : e.stab ? sp.rs_sr : -sp.rs_su;
     int hq = sp.rs_tq && !is_pv && tthit && ttflag == TT_UPPER && e.depth < depth && e.depth >= depth - sp.rs_wd &&
              ttv > -SCORE_WIN_MIN && ttv < alpha - sp.rs_tq;   // hm_keep: 案 HM で打ち切るとき、自分の形がこれ以上 (pat4) の手も残す (0 = 四だけ)
     int opot = 0;   // 相手が三・四を作れる空点の数 (案 HD/HG/HK)
@@ -761,6 +765,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (sp.rs_qr && opot < sp.rs_qrt && !four) r += sp.rs_qr;
             if (searched >= hm_lim && !four) r += sp.rs_wr;   // 案 HN
             if (hq && !four) r += sp.rs_tqr;   // 案 HQ
+            if (!four) r += hr_adj;   // 案 HR
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
@@ -904,6 +909,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (depth >= 2 * RSU && searched > 0 && best < beta && excl < 0) { extern long rd_low[6]; rd_low[(ttmove >= 0) * 3 + (depth >= 8 * RSU ? 2 : depth >= 4 * RSU)]++; }
 #endif
     int flag = best >= beta ? TT_LOWER : (best > alpha0 ? TT_EXACT : TT_UPPER);
-    if (excl < 0) tt_store_w(b->hash, best, bestmove, depth, flag, ply, sp.rs_wm && flag == TT_UPPER && searched > 0 ? hm_cw + 1 : 0);
+    int hr_st = sp.rs_sv && tthit && e.depth < depth && e.depth >= depth - sp.rs_wd && ttflag == flag && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN &&
+                best > -SCORE_WIN_MIN && best < SCORE_WIN_MIN && (best - ttv < sp.rs_sv && ttv - best < sp.rs_sv);
+    if (excl < 0) tt_store_w(b->hash, best, bestmove, depth, flag, ply, (sp.rs_wm && flag == TT_UPPER && searched > 0 ? (hm_cw + 1 > 255 ? 255 : hm_cw + 1) : 0) | hr_st << 8);
     return best;
 }
