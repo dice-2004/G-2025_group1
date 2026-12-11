@@ -384,6 +384,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
     // S6: PV で置換表の手がなければ少し浅く
     if (sp.rs_iir && is_pv && ply > 0 && ttmove < 0 && depth > 2 * RSU) depth -= sp.rs_iir;
+    // 案 IC (16.66): cut 節点 (切れると見込む節点) で置換表の手がないのは、前の反復で読まれていない (見込みが外れやすい) 枝。
+    // 深い所ほど高くつくので、残り rs_icd 手以上なら rs_ic/4 段浅く読む (深い反復での 1 段の増え方を下げる)
+    if (sp.rs_ic && cut && !is_pv && ttmove < 0 && depth >= sp.rs_icd * RSU && excl < 0) depth -= sp.rs_ic;
     if (depth <= 0) return ns_ql(c, alpha, beta, ply, RS_QL, 0, 0);
     dp = depth / RSU;
 
