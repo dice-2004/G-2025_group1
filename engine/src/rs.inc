@@ -593,7 +593,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         for (int i = 0; i < n; i++)
             if (list[i].value > vtop) vtop = list[i].value;
 
-    int best = -SCORE_INF, bestmove = -1, alpha0 = alpha, searched = 0, hm_cw = 0;
+    int best = -SCORE_INF, bestmove = -1, alpha0 = alpha, searched = 0, hm_cw = 0, refu = -1;
     int gj_pos[16], gj_dir[16], gj_kind[16], gj_n = 0;   // 案 GJ
 #ifdef G2_RDUMP
     int rd_fc = 3;
@@ -780,6 +780,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 静かな節点だけ Rapfi の形 (狭く・深く削る) にして、受けの要る節点は今の形のまま残す
             if (sp.rs_qr && opot < sp.rs_qrt && !four) r += sp.rs_qr;
             if (searched >= hm_lim && !four) r += sp.rs_wr;   // 案 HN
+            // 案 IA (16.64): 1 手目が alpha を超えなかった節点では、その反駁の手 (相手の最善の応手) を止められない静かな手も、たぶん同じ応手で負ける。
+            // 反駁の点と同じ線 (縦横斜め) の 4 マス以内に入らない静かな手 (四・三・受けでない) を rs_ia/4 段多く削る
+            if (sp.rs_ia && refu >= 0 && !is_pv && !four && !three && !defend && q != refu) {
+                int dx = pos_x(q) - pos_x(refu), dy = pos_y(q) - pos_y(refu);
+                if (dx < 0) dx = -dx;
+                if (dy < 0) dy = -dy;
+                if (!((dx == 0 || dy == 0 || dx == dy) && (dx > dy ? dx : dy) <= 4)) r += sp.rs_ia;
+            }
             else if (hm_lim < (1 << 30) && sp.rs_wl) r -= sp.rs_wl;   // 案 HS: 前の反復で惜しかった順位までの手は rs_wl/4 段少なく削る
             if (hq && !four) r += sp.rs_tqr;   // 案 HQ
             if (!four) r += hr_adj;   // 案 HR
@@ -837,6 +845,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
         } else {
             if (nd > 0) tt_prefetch(b->hash ^ board_zobrist(me, q));   // 子は置換表を引く (nd <= 0 なら ns_ql で引かない)。着手の間に読み込む (速さ、17.10)
+            if (ply + 1 <= MAX_PLY) c->cbest[ply + 1] = -1;
             board_move(b, q);
             if (searched == 0) {
                 v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, is_pv, !cut && !is_pv);
@@ -864,6 +873,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
         if (c->stop) return 0;
         searched++;
+        if (sp.rs_ia && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) refu = c->cbest[ply + 1];   // 案 IA: 1 手目の反駁
         if (sp.rs_wm && v > alpha0 - sp.rs_wm) hm_cw = searched;   // 案 HM: 惜しかった手の最後の順位
 #ifdef G2_RDUMP
         rs_eb[eb_t][eb_d][2]++;
@@ -950,6 +960,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int hr_st = sp.rs_sv && tthit && e.depth < depth && e.depth >= depth - sp.rs_wd && ttflag == flag && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN &&
                 best > -SCORE_WIN_MIN && best < SCORE_WIN_MIN && (best - ttv < sp.rs_sv && ttv - best < sp.rs_sv);
     if (sp.rs_ht && excl < 0 && flag == TT_UPPER && !is_pv && searched > 0 && ply >= 2 && ply < MAX_PLY) c->sib_gp[ply] = c->vid[ply - 2], c->sib_cw[ply] = hm_cw;
+    if (ply <= MAX_PLY) c->cbest[ply] = bestmove;   // 案 IA
     if (excl < 0) tt_store_w(b->hash, best, bestmove, depth - rs_pilot_pen, flag, ply, rs_pilot_pen ? 0 : (sp.rs_wm && flag == TT_UPPER && searched > 0 ? (hm_cw + 1 > 255 ? 255 : hm_cw + 1) : 0) | hr_st << 8);
     return best;
 }
