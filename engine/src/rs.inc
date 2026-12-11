@@ -866,7 +866,18 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     if (!c->stop && wv <= wa) v = wv, hp_done = 1;
                 }
                 if (!hp_done) v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
-                if (v > alpha && r > 0 && !c->stop) { rs_stat[6]++; v = -rs_pvs(c, -alpha - 1, -alpha, nd, ply + 1, 0, !cut); }
+                if (v > alpha && r > 0 && !c->stop) {
+                    rs_stat[6]++;
+                    // 案 IB (16.65): 読み直しの深さを、削った読みの値で 1 段上下させる。最善より大きく上なら本物らしいので 1 段深く、
+                    // わずかに上なだけなら 1 段浅く (読み直しの多くは浅く確かめれば済む)。浅く読み直して alpha を超えなければ終わり
+                    int nd2 = nd;
+                    if (sp.rs_xd && v < SCORE_WIN_MIN && best > -SCORE_WIN_MIN) {
+                        if (v > best + sp.rs_xdm && (sp.rs_xd & 1)) nd2 += RSU;
+                        else if (v < best + sp.rs_xsm && (sp.rs_xd & 2) && nd - RSU > nd - r) nd2 -= RSU;
+                    }
+                    v = -rs_pvs(c, -alpha - 1, -alpha, nd2, ply + 1, 0, !cut);
+                    if (nd2 > nd && v <= alpha && !c->stop) { }   // 深く読んで落ちたらそれで確定
+                }
                 if (is_pv && v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, 1, 0);
             }
             board_undo(b);
