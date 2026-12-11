@@ -701,6 +701,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (a4 != P4_FLEX3 && sp.rs_e3m >= 0) ext = sp.rs_e3m;
             }
             if (four && sp.rs_ext4 > ext) ext = sp.rs_ext4;
+            if (four && op_threat && sp.rs_e4d > ext) ext = sp.rs_e4d;   // 案 HX: 受けの四 (相手に活三がある節点の四) だけ延長
             // 案 HV (16.58): HN の順位より後ろの三 (前の反復で争いのなかった三) は延長しない (rs_wx = 1)
             if (sp.rs_wx && three && !four && searched >= hm_lim && !is_pv) ext = 0;
         }
