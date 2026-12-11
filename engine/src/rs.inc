@@ -783,6 +783,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             else if (hm_lim < (1 << 30) && sp.rs_wl) r -= sp.rs_wl;   // 案 HS: 前の反復で惜しかった順位までの手は rs_wl/4 段少なく削る
             if (hq && !four) r += sp.rs_tqr;   // 案 HQ
             if (!four) r += hr_adj;   // 案 HR
+            // 案 HZ (16.63): 残りの深さの大きい節点 (深い反復の根に近い所) ほど多く削る。10 秒で伸びない (16.59-16.60) のは、深い反復で 1 段の木の増え方が下がらないため
+            if (sp.rs_lmrd && !four && depth > sp.rs_lmrdd * RSU) r += (depth - sp.rs_lmrdd * RSU) * sp.rs_lmrd / 100;   // 超えた 1 手ごとに rs_lmrd % 手
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
