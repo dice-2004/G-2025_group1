@@ -238,6 +238,7 @@ static int rs_gen_fast(Ctx *c, Move *out, int me, int op, int op_threat, int ttm
     return op_threat ? rs_gen_w1(b, out, &g, top) : rs_gen_w0(b, out, &g, top);
 }
 
+static int rs_pilot_pen = 0;   // 案 HY: 細い先読みの間だけ、置換表に残す深さを減らす (RSU 単位)
 static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, int cut) {
     Board *b = c->b;
     int me = board_side(b), op = opp_color(me);
@@ -947,6 +948,6 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int hr_st = sp.rs_sv && tthit && e.depth < depth && e.depth >= depth - sp.rs_wd && ttflag == flag && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN &&
                 best > -SCORE_WIN_MIN && best < SCORE_WIN_MIN && (best - ttv < sp.rs_sv && ttv - best < sp.rs_sv);
     if (sp.rs_ht && excl < 0 && flag == TT_UPPER && !is_pv && searched > 0 && ply >= 2 && ply < MAX_PLY) c->sib_gp[ply] = c->vid[ply - 2], c->sib_cw[ply] = hm_cw;
-    if (excl < 0) tt_store_w(b->hash, best, bestmove, depth, flag, ply, (sp.rs_wm && flag == TT_UPPER && searched > 0 ? (hm_cw + 1 > 255 ? 255 : hm_cw + 1) : 0) | hr_st << 8);
+    if (excl < 0) tt_store_w(b->hash, best, bestmove, depth - rs_pilot_pen, flag, ply, rs_pilot_pen ? 0 : (sp.rs_wm && flag == TT_UPPER && searched > 0 ? (hm_cw + 1 > 255 ? 255 : hm_cw + 1) : 0) | hr_st << 8);
     return best;
 }
