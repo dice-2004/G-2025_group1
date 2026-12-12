@@ -846,6 +846,18 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 案 HZ (16.63): 残りの深さの大きい節点 (深い反復の根に近い所) ほど多く削る。10 秒で伸びない (16.59-16.60) のは、深い反復で 1 段の木の増え方が下がらないため
             // 案 IH (16.70): 子の手数の節点 (この節点と兄弟の子) がすでに rs_cct 回より多く beta を超えた = 相手の応手がすぐ見つかる all 節点らしい。後ろの手を多く削る
             if (sp.rs_cc && !four && c->cutcnt[ply + 1] > sp.rs_cct) r += sp.rs_cc;
+            // 案 IO (16.76): 手ごとの値の記憶。子の局面の置換表 (前の反復の読み) が、この手は alpha より rs_cv 点以上悪い (子の下限が十分高い) と言うなら
+            // rs_cvr/4 段多く削り、alpha 近く以上 (子の上限か正確な値が −alpha + rs_cv/4 以下) なら rs_cvr/4 段少なく削る。HN の「順位」の代わりに「値」で配り直す
+            if (sp.rs_cv && !four && alpha > -SCORE_WIN_MIN && alpha < SCORE_WIN_MIN) {
+                TTData ce;
+                if (tt_probe(b->hash ^ board_zobrist(me, q), &ce) && ce.depth >= nd - r - sp.rs_cvd * RSU) {
+                    int cv = -value_from_tt(ce.value, ply + 1);
+                    if (cv > -SCORE_WIN_MIN && cv < SCORE_WIN_MIN) {
+                        if (ce.flag != TT_UPPER && cv < alpha - sp.rs_cv) r += sp.rs_cvr, rs_stat[12]++;   // 子の下限 → この手の上限が alpha よりずっと下
+                        else if (ce.flag != TT_LOWER && cv > alpha - sp.rs_cv / 4 && (sp.rs_cvm & 1)) r -= sp.rs_cvr;   // この手の下限が alpha 近く以上
+                    }
+                }
+            }
             if (sp.rs_lmrd && !four && depth > sp.rs_lmrdd * RSU) r += (depth - sp.rs_lmrdd * RSU) * sp.rs_lmrd / 100;   // 超えた 1 手ごとに rs_lmrd % 手
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
