@@ -913,6 +913,12 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     if (!c->stop && wv <= wa) v = wv, hp_done = 1;
                 }
                 if (!hp_done) v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
+                // 案 IK (16.72): 大きく削った手 (r が rs_kc/4 段以上) が alpha を超えたら、いきなり元の深さで読み直さず、先に削りを半分にして読む。
+                // そこで落ちればそれで終わり (IB の「浅く読み直す」を段階に広げたもの)
+                if (sp.rs_kc && v > alpha && r >= sp.rs_kc && !c->stop) {
+                    int rh = (r / 2) / RSU * RSU;
+                    if (rh > 0) v = -rs_pvs(c, -alpha - 1, -alpha, nd - rh, ply + 1, 0, 1), rs_stat[12]++;
+                }
                 if (v > alpha && r > 0 && !c->stop) {
                     rs_stat[6]++;
                     lbr = 1;
