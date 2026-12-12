@@ -926,6 +926,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (!hp_done) v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
                 // 案 IK (16.72): 大きく削った手 (r が rs_kc/4 段以上) が alpha を超えたら、いきなり元の深さで読み直さず、先に削りを半分にして読む。
                 // そこで落ちればそれで終わり (IB の「浅く読み直す」を段階に広げたもの)
+                // 案 IN (16.75): IB の裏。大きく削った手 (r が rs_nrr/4 段以上) の読みが alpha をわずかに下回った (alpha − rs_nr 点以内) なら、
+                // 惜しい手とみて削りを 1 段減らして読み直す。超えたら下の普段の読み直しへ進む (読む深さを、浅い読みの値で手ごとに配り直す)
+                if (sp.rs_nr && v <= alpha && v > alpha - sp.rs_nr && r >= sp.rs_nrr && !c->stop && alpha < SCORE_WIN_MIN && alpha > -SCORE_WIN_MIN) {
+                    rs_stat[12]++;
+                    r -= RSU;
+                    v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
+                }
                 if (sp.rs_kc && v > alpha && r >= sp.rs_kc && !c->stop) {
                     int rh = (r / 2) / RSU * RSU;
                     if (rh > 0) v = -rs_pvs(c, -alpha - 1, -alpha, nd - rh, ply + 1, 0, 1), rs_stat[12]++;
