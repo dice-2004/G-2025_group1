@@ -388,6 +388,17 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     // 案 IC (16.66): cut 節点 (切れると見込む節点) で置換表の手がないのは、前の反復で読まれていない (見込みが外れやすい) 枝。
     // 深い所ほど高くつくので、残り rs_icd 手以上なら rs_ic/4 段浅く読む (深い反復での 1 段の増え方を下げる)
     if (sp.rs_ic && cut && !is_pv && ttmove < 0 && depth >= sp.rs_icd * RSU && excl < 0) depth -= sp.rs_ic;
+    // 案 IJ (16.71): 置換表の手のない深い節点では、先に rs_idr 手浅く同じ窓で読んで最初の手を決める (内部の反復深化)。
+    // 1 手目で切れる割合 (G2 73.5% 対 Rapfi 86.4%、16.51) を深い所で上げる。rs_idm ビット 1 = cut 節点、2 = PV 節点、4 = all 節点。
+    // 置換表の記録 (順位の記憶・深さ) は使わず、手だけを借りる
+    if (sp.rs_idd && ttmove < 0 && excl < 0 && ply > 0 && depth >= sp.rs_idd * RSU && !op_threat &&
+        (sp.rs_idm & (is_pv ? 2 : cut ? 1 : 4))) {
+        rs_pvs(c, alpha, beta, depth - sp.rs_idr * RSU, ply, is_pv, cut);
+        if (c->stop) return 0;
+        TTData e2;
+        if (tt_probe(b->hash, &e2) && e2.move >= 0) ttmove = e2.move, rs_stat[12]++;
+        c->pvlen[ply] = 0;
+    }
     if (depth <= 0) return ns_ql(c, alpha, beta, ply, RS_QL, 0, 0);
     dp = depth / RSU;
 
