@@ -30,6 +30,7 @@ Rapfi の置き場所は環境変数 `RAPFI_DIR` で変えられます (既定�
 | `oracle_eval.py` | 局面と手の組を Rapfi 古典の固定ノードで読み、手の値を付ける (長い VCT は見落とすので詰みの判定は G2 の読みと組にする) |
 | `hybrid.py` | 手数で 2 つのエンジンを切り替える Gomocup エンジン (どの段階で差が出るかの測定用) |
 | `spsa.py` | 評価の重み (`spsa_eval.json` の 35 個) を相手との対局の勝ち負けで合わせる SPSA。状態は `--state` の JSON に書き、続きから回せる。合わせる持ち時間と判断する持ち時間をそろえること (THINKING_LOG 11.11) |
+| `puzzles/timeres10_renju.tsv` | 時間で直らない悪手 29 局面 (古典 Rapfi 10 秒の負け局の最初の悪手。core 12 = G2 が 10・30 秒でも繰り返す、eval/search = 表なし Rapfi も繰り返すか)。`engine/tests/defense_test.py --puzzles ... -v` で、悪手を繰り返す数を見る (THINKING_LOG 15.32) |
 | `rapfi_g2swap.patch` / `rapfi_ablation.patch` / `rapfi_tstat.patch` | 測定用のローカルの Rapfi の改造 (表なし Rapfi・部品の切り分け・木の形の集計)。engine/ には入れない |
 | `speed/verify.sh` | 同じ木の確かめ。`g2-test speed` の 5 組の局面 (連珠 16・別の 40・自由 16・標準 16・ノード数上限 300 万で 4 局面) の出力から時間を消して書き出す。2 つの版の出力が diff で一致すれば同じ木 |
 | `speed/ir.sh` | 探索の命令数 (valgrind callgrind、6 局面・深さ 8・ルートの詰み探索なし、起動の分を引く)。時間は ±5〜20% ぶれるので、小さな差はこれで比べる |
