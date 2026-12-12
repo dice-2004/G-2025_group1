@@ -315,6 +315,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (!is_pv && e.depth >= depth &&
             (e.flag == TT_EXACT || (e.flag == TT_LOWER && ttv >= beta) || (e.flag == TT_UPPER && ttv <= alpha)))
             return ttv;
+        // 案 IM (16.74): 置換表の深さが 1 段足りなくても、値が beta より rs_ts 点以上上の下限 (か alpha より rs_ts 点以上下の上限) なら、
+        // 1 段深く読んでも結論は変わらないとみてその値で返す (IB と同じく「値の大きさで深さの要り具合を決める」型。次の反復の読み直しを省く)
+        if (sp.rs_ts && !is_pv && ply > 0 && e.depth >= depth - RSU && e.depth < depth && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN &&
+            (sp.rs_tsm & (e.flag == TT_LOWER ? 1 : e.flag == TT_UPPER ? 2 : 0)) &&
+            ((e.flag == TT_LOWER && ttv >= beta + sp.rs_ts) || (e.flag == TT_UPPER && ttv <= alpha - sp.rs_ts))) {
+            rs_stat[12]++;
+            return ttv;
+        }
     }
 
     // 静的評価: 相手が活三を作った直後は親の評価を裏返して使う (受けるしかない局面を評価で判断しない)
