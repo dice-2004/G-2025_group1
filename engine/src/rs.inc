@@ -949,7 +949,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     int rh = (r / 2) / RSU * RSU;
                     if (rh > 0) v = -rs_pvs(c, -alpha - 1, -alpha, nd - rh, ply + 1, 0, 1), rs_stat[12]++;
                 }
-                if (v > alpha && r > 0 && !c->stop) {
+                // 案 IQ (16.78): IB の「わずかに上なら 1 段浅く読み直す」は、削りが 1 段 (r = RSU) の手では読み直しが削った読みと同じ深さになるので行われない。
+                // その場合は読み直しをせず、削った読みの値をそのまま使う (非 PV、alpha を最善 + rs_xsm 未満しか上回らないとき)
+                int xa_skip = sp.rs_xa && !is_pv && r == RSU && v > alpha && best > -SCORE_WIN_MIN && v < best + sp.rs_xsm && v < SCORE_WIN_MIN;
+                if (xa_skip) rs_stat[12]++;
+                if (v > alpha && r > 0 && !c->stop && !xa_skip) {
                     rs_stat[6]++;
                     lbr = 1;
                     // 案 IB (16.65): 読み直しの深さを、削った読みの値で 1 段上下させる。最善より大きく上なら本物らしいので 1 段深く、
