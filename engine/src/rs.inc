@@ -9,7 +9,7 @@
 //   S5 履歴 (rs_hist: 主の履歴の加減と 1 手前への応手の履歴)、S6 PV の扱い (rs_iir / rs_aimp / rs_ttext)
 #define RSU 4
 
-long rs_stat[13];   // 12 = 案 IF の ProbCut で切った節点。10 = 案 QN の null の読み、11 = 案 QN の延長。0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
+long rs_stat[16];   // 13 = 読み直しで alpha を超えた、14 = IB で 1 段深く、15 = IB で 1 段浅く。12 = 案 IF の ProbCut で切った節点。10 = 案 QN の null の読み、11 = 案 QN の延長。0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
 static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前の相手の手][この手] 応手の履歴
 static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
 static int16_t rs_rcm[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rcm: 位置によらない応手の履歴 [色][自分の形][相手の形][1 手前の相手の手からのずれ] (ずれを最後にすると、よく出る形の組の分が近くに集まりキャッシュに入りやすい。17 章)
@@ -964,10 +964,17 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                         else if (v < best + sp.rs_xsm && (sp.rs_xd & 2) && nd - RSU > nd - r) nd2 -= RSU;
                     }
                     v = -rs_pvs(c, -alpha - 1, -alpha, nd2, ply + 1, 0, !cut);
+                    rs_stat[13] += v > alpha, rs_stat[14] += nd2 > nd, rs_stat[15] += nd2 < nd;
                     if (nd2 > nd && v <= alpha && !c->stop) { }   // 深く読んで落ちたらそれで確定
                     if (!c->stop) lbr = v > alpha ? 2 : 1;
                 }
-                if (is_pv && v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, 1, 0);
+                // 案 IR (16.79): IB の効き目はほぼ「削った手が alpha を超えたら 1 段深く読み直す」側だった (読み直し 1618 回のうち深く 1127 回・浅く 8 回、
+                // 16 局面)。「意外に良かった手は深く確かめる」を削っていない手にも広げる。2 手目以降の削っていない手が alpha を最善 + rs_xdm 以上超えたら、
+                // ビット 1: 非 PV では 1 段深く null window で確かめ直す、ビット 2: PV では全幅の読み直しを 1 段深くする
+                int xu_ext = sp.rs_xu && r == 0 && v > alpha && v < SCORE_WIN_MIN && best > -SCORE_WIN_MIN && v > best + sp.rs_xdm && !c->stop &&
+                             2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth;
+                if (xu_ext && !is_pv && (sp.rs_xu & 1)) { rs_stat[12]++; v = -rs_pvs(c, -alpha - 1, -alpha, nd + RSU, ply + 1, 0, !cut); }
+                if (is_pv && v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, nd + (xu_ext && (sp.rs_xu & 2) ? RSU : 0), ply + 1, 1, 0);
             }
             board_undo(b);
             // 案 IG (16.69): 削った読みが alpha を超えた手 (削りの見込み違い) の履歴を、読み直しの結果で動かす。
