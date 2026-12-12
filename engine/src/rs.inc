@@ -960,7 +960,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     // わずかに上なだけなら 1 段浅く (読み直しの多くは浅く確かめれば済む)。浅く読み直して alpha を超えなければ終わり
                     int nd2 = nd;
                     if (sp.rs_xd && v < SCORE_WIN_MIN && best > -SCORE_WIN_MIN) {
-                        if (v > best + sp.rs_xdm && (sp.rs_xd & 1)) nd2 += RSU;
+                        // 案 IS (16.80): rs_xdr = 1 なら「深く」の基準を最善でなく alpha にする (最善は 1 手目の低い上限であることが多く、今はほぼいつも深くなる)
+                        if (v > (sp.rs_xdr ? alpha : best) + sp.rs_xdm && (sp.rs_xd & 1)) nd2 += RSU;
                         else if (v < best + sp.rs_xsm && (sp.rs_xd & 2) && nd - RSU > nd - r) nd2 -= RSU;
                     }
                     v = -rs_pvs(c, -alpha - 1, -alpha, nd2, ply + 1, 0, !cut);
