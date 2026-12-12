@@ -9,7 +9,7 @@
 //   S5 履歴 (rs_hist: 主の履歴の加減と 1 手前への応手の履歴)、S6 PV の扱い (rs_iir / rs_aimp / rs_ttext)
 #define RSU 4
 
-long rs_stat[12];   // 10 = 案 QN の null の読み、11 = 案 QN の延長。0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
+long rs_stat[13];   // 12 = 案 IF の ProbCut で切った節点。10 = 案 QN の null の読み、11 = 案 QN の延長。0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
 static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前の相手の手][この手] 応手の履歴
 static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
 static int16_t rs_rcm[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rcm: 位置によらない応手の履歴 [色][自分の形][相手の形][1 手前の相手の手からのずれ] (ずれを最後にすると、よく出る形の組の分が近くに集まりキャッシュに入りやすい。17 章)
@@ -596,6 +596,35 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         for (int i = 0; i < n; i++)
             if (list[i].value > vtop) vtop = list[i].value;
 
+    // 案 IF (16.67): rs の ProbCut。深い非 PV 節点で、並べ方の上位 rs_pcn 手 (rs_pcm ビット 1 なら三・四の手だけ) を rs_pcr 手浅く、
+    // beta + rs_pc の窓で読む。どれかが超えたら、深く読んでも beta を超えるとみて切る。深い反復ほど効く削り (3 秒 → 10 秒の伸び用)。
+    // 置換表が「同じくらいの深さで rb に届かない」と言っているときはしない
+    if (sp.rs_pc && !is_pv && ply > 0 && excl < 0 && !op_threat && !tzon && depth >= sp.rs_pcd * RSU && beta > -SCORE_WIN_MIN && beta + sp.rs_pc < SCORE_WIN_MIN &&
+        !(tthit && e.depth >= depth - sp.rs_pcr * RSU && ttv < beta + sp.rs_pc && ttflag != TT_LOWER)) {
+        int rb = beta + sp.rs_pc, tries = 0, pdp = depth - RSU - sp.rs_pcr * RSU;
+        Move pl[MAX_MOVES];
+        memcpy(pl, list, sizeof(Move) * n);
+        for (int i = 0; i < n && tries < sp.rs_pcn; i++) {
+            if (i == 0 && top >= 0) {
+                if (top) { Move t = pl[0]; pl[0] = pl[top]; pl[top] = t; }
+            } else pick_move(pl, i, n);
+            int q = pl[i].pos, a4 = b->pat4[me][q];
+            if ((sp.rs_pcm & 1) && a4 < P4_FLEX3) continue;
+            if (restricted(b, me) && board_is_forbidden(b, q)) continue;
+            tries++;
+            if (ply < MAX_PLY) c->natt[ply] = a4 >= P4_BLOCK4 ? 2 : a4 >= P4_FLEX3 ? 1 : 0, c->mvty[ply] = a4 >= P4_BLOCK4 ? 3 : a4 >= P4_FLEX3 ? 2 : b->pat4[op][q] >= P4_FLEX3 ? 1 : 0;
+            if (ply + 1 <= MAX_PLY) c->cbest[ply + 1] = -1;
+            board_move(b, q);
+            int v = -rs_pvs(c, -rb, -rb + 1, pdp, ply + 1, 0, !cut);
+            board_undo(b);
+            if (c->stop) return 0;
+            if (v >= rb) {
+                rs_stat[12]++;
+                if (v < SCORE_WIN_MIN) tt_store_w(b->hash, v, q, pdp + RSU, TT_LOWER, ply, 0);
+                return v >= SCORE_WIN_MIN ? v : v - sp.rs_pc;
+            }
+        }
+    }
     int best = -SCORE_INF, bestmove = -1, alpha0 = alpha, searched = 0, hm_cw = 0, refu = -1;
     int gj_pos[16], gj_dir[16], gj_kind[16], gj_n = 0;   // 案 GJ
 #ifdef G2_RDUMP
