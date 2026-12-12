@@ -177,6 +177,12 @@ static int speed(Rule rule, int depth, int threads) {
         total_ms += ms;
         npos++;
     }
+    if (getenv("G2_RSSTAT")) {
+        extern long rs_stat[16];
+        printf("rs_stat:");
+        for (int k = 0; k < 16; k++) printf(" %d=%ld", k, rs_stat[k]);
+        printf("\n");
+    }
     printf("total: %d positions, nodes %ld, time %.1f ms, nps %.0f\n", npos, total_nodes, total_ms,
            total_ms > 0 ? total_nodes / total_ms * 1000 : 0);
     extern long nmp_stat[4];
