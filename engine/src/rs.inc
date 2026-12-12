@@ -9,7 +9,7 @@
 //   S5 履歴 (rs_hist: 主の履歴の加減と 1 手前への応手の履歴)、S6 PV の扱い (rs_iir / rs_aimp / rs_ttext)
 #define RSU 4
 
-long rs_stat[13];   // 12 = 案 IF の ProbCut で切った節点。10 = 案 QN の null の読み、11 = 案 QN の延長。0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
+long rs_stat[16];   // 13 = 読み直しで alpha を超えた、14 = IB で 1 段深く、15 = IB で 1 段浅く。12 = 案 IF の ProbCut で切った節点。10 = 案 QN の null の読み、11 = 案 QN の延長。0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
 static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前の相手の手][この手] 応手の履歴
 static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
 static int16_t rs_rcm[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rcm: 位置によらない応手の履歴 [色][自分の形][相手の形][1 手前の相手の手からのずれ] (ずれを最後にすると、よく出る形の組の分が近くに集まりキャッシュに入りやすい。17 章)
@@ -846,6 +846,18 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 案 HZ (16.63): 残りの深さの大きい節点 (深い反復の根に近い所) ほど多く削る。10 秒で伸びない (16.59-16.60) のは、深い反復で 1 段の木の増え方が下がらないため
             // 案 IH (16.70): 子の手数の節点 (この節点と兄弟の子) がすでに rs_cct 回より多く beta を超えた = 相手の応手がすぐ見つかる all 節点らしい。後ろの手を多く削る
             if (sp.rs_cc && !four && c->cutcnt[ply + 1] > sp.rs_cct) r += sp.rs_cc;
+            // 案 IO (16.76): 手ごとの値の記憶。子の局面の置換表 (前の反復の読み) が、この手は alpha より rs_cv 点以上悪い (子の下限が十分高い) と言うなら
+            // rs_cvr/4 段多く削り、alpha 近く以上 (子の上限か正確な値が −alpha + rs_cv/4 以下) なら rs_cvr/4 段少なく削る。HN の「順位」の代わりに「値」で配り直す
+            if (sp.rs_cv && !four && alpha > -SCORE_WIN_MIN && alpha < SCORE_WIN_MIN) {
+                TTData ce;
+                if (tt_probe(b->hash ^ board_zobrist(me, q), &ce) && ce.depth >= nd - r - sp.rs_cvd * RSU) {
+                    int cv = -value_from_tt(ce.value, ply + 1);
+                    if (cv > -SCORE_WIN_MIN && cv < SCORE_WIN_MIN) {
+                        if (ce.flag != TT_UPPER && cv < alpha - sp.rs_cv) r += sp.rs_cvr, rs_stat[12]++;   // 子の下限 → この手の上限が alpha よりずっと下
+                        else if (ce.flag != TT_LOWER && cv > alpha - sp.rs_cv / 4 && (sp.rs_cvm & 1)) r -= sp.rs_cvr;   // この手の下限が alpha 近く以上
+                    }
+                }
+            }
             if (sp.rs_lmrd && !four && depth > sp.rs_lmrdd * RSU) r += (depth - sp.rs_lmrdd * RSU) * sp.rs_lmrd / 100;   // 超えた 1 手ごとに rs_lmrd % 手
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
@@ -937,7 +949,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     int rh = (r / 2) / RSU * RSU;
                     if (rh > 0) v = -rs_pvs(c, -alpha - 1, -alpha, nd - rh, ply + 1, 0, 1), rs_stat[12]++;
                 }
-                if (v > alpha && r > 0 && !c->stop) {
+                // 案 IQ (16.78): IB の「わずかに上なら 1 段浅く読み直す」は、削りが 1 段 (r = RSU) の手では読み直しが削った読みと同じ深さになるので行われない。
+                // その場合は読み直しをせず、削った読みの値をそのまま使う (非 PV、alpha を最善 + rs_xsm 未満しか上回らないとき)
+                int xa_skip = sp.rs_xa && !is_pv && r == RSU && v > alpha && best > -SCORE_WIN_MIN && v < best + sp.rs_xsm && v < SCORE_WIN_MIN;
+                if (xa_skip) rs_stat[12]++;
+                if (v > alpha && r > 0 && !c->stop && !xa_skip) {
                     rs_stat[6]++;
                     lbr = 1;
                     // 案 IB (16.65): 読み直しの深さを、削った読みの値で 1 段上下させる。最善より大きく上なら本物らしいので 1 段深く、
@@ -948,10 +964,17 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                         else if (v < best + sp.rs_xsm && (sp.rs_xd & 2) && nd - RSU > nd - r) nd2 -= RSU;
                     }
                     v = -rs_pvs(c, -alpha - 1, -alpha, nd2, ply + 1, 0, !cut);
+                    rs_stat[13] += v > alpha, rs_stat[14] += nd2 > nd, rs_stat[15] += nd2 < nd;
                     if (nd2 > nd && v <= alpha && !c->stop) { }   // 深く読んで落ちたらそれで確定
                     if (!c->stop) lbr = v > alpha ? 2 : 1;
                 }
-                if (is_pv && v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, 1, 0);
+                // 案 IR (16.79): IB の効き目はほぼ「削った手が alpha を超えたら 1 段深く読み直す」側だった (読み直し 1618 回のうち深く 1127 回・浅く 8 回、
+                // 16 局面)。「意外に良かった手は深く確かめる」を削っていない手にも広げる。2 手目以降の削っていない手が alpha を最善 + rs_xdm 以上超えたら、
+                // ビット 1: 非 PV では 1 段深く null window で確かめ直す、ビット 2: PV では全幅の読み直しを 1 段深くする
+                int xu_ext = sp.rs_xu && r == 0 && v > alpha && v < SCORE_WIN_MIN && best > -SCORE_WIN_MIN && v > best + sp.rs_xdm && !c->stop &&
+                             2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth;
+                if (xu_ext && !is_pv && (sp.rs_xu & 1)) { rs_stat[12]++; v = -rs_pvs(c, -alpha - 1, -alpha, nd + RSU, ply + 1, 0, !cut); }
+                if (is_pv && v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, nd + (xu_ext && (sp.rs_xu & 2) ? RSU : 0), ply + 1, 1, 0);
             }
             board_undo(b);
             // 案 IG (16.69): 削った読みが alpha を超えた手 (削りの見込み違い) の履歴を、読み直しの結果で動かす。
