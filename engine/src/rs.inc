@@ -651,6 +651,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int rd_fc = 3;
 #endif
     int quiet_tried[MAX_MOVES], nq = 0;
+    int mr_done = 0, mr_k[8], mr_nk = 0;   // 案 IU: 残した手
 #ifdef G2_RDUMP
     rs_eb[eb_t][eb_d][1]++;
     if (eb_t == 2) { rs_hn[eb_d][0]++; rs_hn[eb_d][1] += tthit; rs_hn[eb_d][2] += hm_lim < (1 << 30); if (tthit) rs_hn[eb_d][5] += (double)(depth - e.depth) / RSU; }
@@ -678,14 +679,30 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (l2) rs_stat[8]++;
         }
         // S3: 手数の枝刈り (勝ち筋が残っている間だけ。四は残す)
-        if (searched > 0 && best > -SCORE_WIN_MIN && !four && !(l2 && (sp.rs_l2m & 1)) && !(sp.rs_mcdk && d4 >= sp.rs_mcdk) && !(hm_keep && a4 >= hm_keep)) {
+        int mr_kept = 0;
+        for (int k = 0; k < mr_nk; k++) mr_kept |= mr_k[k] == q;
+        if (searched > 0 && best > -SCORE_WIN_MIN && !four && !mr_kept && !(l2 && (sp.rs_l2m & 1)) && !(sp.rs_mcdk && d4 >= sp.rs_mcdk) && !(hm_keep && a4 >= hm_keep)) {
             if (searched >= mcp_lim && sp.rs_l2 && (sp.rs_l2m & 1)) { rs_stat[4]++; continue; }   // 案 EV: 後ろの VCF の脅しを残すため 1 手ずつ見る
             if (searched >= mcp_lim) {
                 // ここから先の四でない手はすべて読まない (searched と best は減らない)。残りを四だけに詰めて、
                 // 残りの手を 1 手ずつ選び直す手間 (手の数の 2 乗) をなくす。読む手と順番は同じ
-                int w = i;
-                for (int j = i; j < n; j++)
-                    if (b->pat4[me][list[j].pos] >= P4_BLOCK4 || (sp.rs_mcdk && b->pat4[op][list[j].pos] >= sp.rs_mcdk) || (hm_keep && b->pat4[me][list[j].pos] >= hm_keep)) list[w++] = list[j];   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
+                int w = i, mr_on = sp.rs_mr && !mr_done && !op_threat && depth >= sp.rs_mrd * RSU && alpha > -SCORE_WIN_MIN && alpha < SCORE_WIN_MIN, mr_left = sp.rs_mrn;
+                mr_done = 1;   // 案 IU: 調べるのは節点ごとに最初の 1 回だけ
+                for (int j = i; j < n; j++) {
+                    int qj = list[j].pos;
+                    int kept = 0;
+                    for (int k = 0; k < mr_nk; k++) kept |= mr_k[k] == qj;
+                    if (kept || b->pat4[me][qj] >= P4_BLOCK4 || (sp.rs_mcdk && b->pat4[op][qj] >= sp.rs_mcdk) || (hm_keep && b->pat4[me][qj] >= hm_keep)) { list[w++] = list[j]; continue; }   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
+                    // 案 IU (16.82): 手数で切る手でも、打った後の静的評価が alpha + rs_mr より上 (意外に良さそう) なら、rs_mrn 手まで残して読む
+                    if (mr_on && mr_left > 0 && !(restricted(b, me) && board_is_forbidden(b, qj))) {
+                        BoardSums ls;
+                        board_probe_sums(b, qj, me, &ls);
+                        if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4]) {
+                            int ev = -evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
+                            if (ev > alpha + sp.rs_mr && mr_nk < 8) { list[w++] = list[j]; mr_left--; mr_k[mr_nk++] = qj; rs_stat[12]++; }
+                        }
+                    }
+                }
                 rs_stat[4] += n - w;
                 n = w;
                 i--;
