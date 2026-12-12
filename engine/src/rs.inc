@@ -250,6 +250,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     }
     c->nodes++;
     if (ply < MAX_PLY) c->vid[ply]++;
+    if (ply + 2 <= MAX_PLY + 2) c->cutcnt[ply + 2] = 0;   // 案 IH
     rs_stat[0]++;
     check_time(c);
     if (c->stop) return 0;
@@ -824,6 +825,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (hq && !four) r += sp.rs_tqr;   // 案 HQ
             if (!four) r += hr_adj;   // 案 HR
             // 案 HZ (16.63): 残りの深さの大きい節点 (深い反復の根に近い所) ほど多く削る。10 秒で伸びない (16.59-16.60) のは、深い反復で 1 段の木の増え方が下がらないため
+            // 案 IH (16.70): 子の手数の節点 (この節点と兄弟の子) がすでに rs_cct 回より多く beta を超えた = 相手の応手がすぐ見つかる all 節点らしい。後ろの手を多く削る
+            if (sp.rs_cc && !four && c->cutcnt[ply + 1] > sp.rs_cct) r += sp.rs_cc;
             if (sp.rs_lmrd && !four && depth > sp.rs_lmrdd * RSU) r += (depth - sp.rs_lmrdd * RSU) * sp.rs_lmrd / 100;   // 超えた 1 手ごとに rs_lmrd % 手
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
@@ -954,6 +957,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     c->pvlen[ply] = c->pvlen[ply + 1] + 1;
                 }
                 if (v >= beta) {
+                    if (c->cutcnt[ply] < 1000) c->cutcnt[ply]++;   // 案 IH
 #ifdef G2_RDUMP
                     rs_eb[eb_t][eb_d][4]++; rs_eb[eb_t][eb_d][5] += searched == 1;
                     if (depth >= 2 * RSU && depth < 4 * RSU && ttmove < 0) { extern long rd_cat2[4][4]; rd_cat2[rd_fc][rd_cat] += searched > 1; }
