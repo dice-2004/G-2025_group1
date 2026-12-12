@@ -878,6 +878,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         } else {
             if (nd > 0) tt_prefetch(b->hash ^ board_zobrist(me, q));   // 子は置換表を引く (nd <= 0 なら ns_ql で引かない)。着手の間に読み込む (速さ、17.10)
             if (ply + 1 <= MAX_PLY) c->cbest[ply + 1] = -1;
+            int lbr = 0;   // 案 IG: 0 = 読み直しなし、1 = 読み直して落ちた (か読み直し前)、2 = 読み直しても超えた
             board_move(b, q);
             if (searched == 0) {
                 v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, is_pv, !cut && !is_pv);
@@ -900,6 +901,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (!hp_done) v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
                 if (v > alpha && r > 0 && !c->stop) {
                     rs_stat[6]++;
+                    lbr = 1;
                     // 案 IB (16.65): 読み直しの深さを、削った読みの値で 1 段上下させる。最善より大きく上なら本物らしいので 1 段深く、
                     // わずかに上なだけなら 1 段浅く (読み直しの多くは浅く確かめれば済む)。浅く読み直して alpha を超えなければ終わり
                     int nd2 = nd;
@@ -909,10 +911,27 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     }
                     v = -rs_pvs(c, -alpha - 1, -alpha, nd2, ply + 1, 0, !cut);
                     if (nd2 > nd && v <= alpha && !c->stop) { }   // 深く読んで落ちたらそれで確定
+                    if (!c->stop) lbr = v > alpha ? 2 : 1;
                 }
                 if (is_pv && v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, 1, 0);
             }
             board_undo(b);
+            // 案 IG (16.69): 削った読みが alpha を超えた手 (削りの見込み違い) の履歴を、読み直しの結果で動かす。
+            // 読み直しても超えた (削るべきでなかった) 手は上げ、読み直したら落ちた手は下げる (rs_lbm ビット 1・2、ビット 4 で BA/BD の表も)。
+            // 次からその手 (と同じ形・位置関係の手) の削りが履歴 (rs_rh) で変わり、読み直しのやり直しが減る
+            if (sp.rs_lb && lbr && !c->stop && !four) {
+                int lbb = (dp * dp * 32 + 16) * sp.rs_lb / 100;
+                if (lbb > 4000) lbb = 4000;
+                if (lbr == 2 && (sp.rs_lbm & 1)) {
+                    rs_hist_add(&c->history[me][q], lbb);
+                    if ((sp.rs_lbm & 4) && sp.rs_rcm && prev >= 0) rs_cmh_add(&RS_RCM(q), lbb);
+                    if ((sp.rs_lbm & 4) && sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(q), lbb);
+                } else if (lbr == 1 && (sp.rs_lbm & 2)) {
+                    rs_hist_add(&c->history[me][q], -lbb);
+                    if ((sp.rs_lbm & 4) && sp.rs_rcm && prev >= 0) rs_cmh_add(&RS_RCM(q), -lbb);
+                    if ((sp.rs_lbm & 4) && sp.rs_rfu && lastown0 >= 0) rs_cmh_add(&RS_RFU(q), -lbb);
+                }
+            }
         }
         if (c->stop) return 0;
         searched++;
