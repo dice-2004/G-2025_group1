@@ -859,6 +859,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 案 RD (16.54): 根 (と根の子、rs_rdefp) では、相手の形が rs_rdef 以上の点をふさぐ手を削らない
             // (崩れた手の 23/37 で Rapfi の手は相手の三・四の点をふさぐ手、G2 の手は 9/37。後ろに並ぶ受けの手が削られて値が低く見える)
             if (sp.rs_rdef && ply <= sp.rs_rdefp && d4 >= sp.rs_rdef) r = 0;
+            // 案 IL (16.73): 延長は読み直しの時だけ。延長する手 (三) の削った読みは延長なしの深さから削り、alpha を超えたときだけ延長した深さで読み直す。
+            // 争いに関係しない三 (多くの三) の延長の分を払わずに済む (IB と同じく「値を見てから深さを決める」型)
+            if (sp.rs_xe && ext > 0 && !is_pv && !four && r + ext <= nd - RSU) r += ext, rs_stat[12]++;
             if (r > 0) rs_stat[5]++;
         }
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
