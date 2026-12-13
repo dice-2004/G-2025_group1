@@ -775,6 +775,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 案 HV (16.58): HN の順位より後ろの三 (前の反復で争いのなかった三) は延長しない (rs_wx = 1)
             if (sp.rs_wx && three && !four && searched >= hm_lim && !is_pv) ext = 0;
         }
+        // 案 IW (16.84): 根の四 (search.c) と、根の子から rs_r4xp 手目まで (ply 1 = 根の子) の四は rs_r4x/4 段延長する。四と相手の止めで 2 手使うので、根で四と静かな手を比べると
+        // 四の後ろが 2 手浅く読まれ、四が不利に見える (打つべき四を打たない悪手 10/33、15.34)。根の近くだけなので木はほとんど増えない
+        if (sp.rs_r4x && four && ply <= sp.rs_r4xp && sp.rs_r4x > ext) ext = sp.rs_r4x;
         // 案 EF: 種を rs_seedt 点以上増やす静かな手 (次に両取りを作れる準備の手) は rs_seedx だけ延長する
         if (seedon && sp.rs_seedx && !four && !three && list[i].seed >= sp.rs_seedt && sp.rs_seedx > ext &&
             2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_seedx;
