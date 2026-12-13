@@ -331,6 +331,14 @@ static inline int has_flex4(Board *b, int color) {
     return legal_flex4(b, color) >= 0;
 }
 
+// 案 MA (16.100): 「一手で消せない四の線」の数を空点の集計だけで近く求める。四にできる点 (止め四の点 n4 個、四四・達四の点 n44 個) から、
+// 線の数 ≒ (n4 + 2 n44) / 2、一手で消せる線の数の最大 ≒ (n44 があれば 2、なければ 1)。盤の窓を数えた値と 324 局面の 95% で一致する
+static inline int threat_rest(const int16_t *cnt) {
+    int n4 = cnt[P4_BLOCK4] + cnt[P4_BLOCK4_PLUS] + cnt[P4_BLOCK4_FLEX3], n44 = cnt[P4_FLEX4];
+    int r = (n4 + 2 * n44) / 2 - (n44 ? 2 : n4 ? 1 : 0);
+    return r > 0 ? r : 0;
+}
+
 // 手番 me、空点の集計 vsum / p4cnt の局面の評価 (bmv_me / bmv_op は盤 b を見る)
 static inline int evaluate_sums(const Board *b, int me, const int32_t *vsum, const int16_t (*p4cnt)[P4_COUNT]) {
     int op = opp_color(me);
@@ -414,6 +422,14 @@ static inline int evaluate_sums(const Board *b, int me, const int32_t *vsum, con
         if (d < -w->thd_c) d = -w->thd_c;
         v += d * w->thd_w;
         if (b4o > w->o4_t) v += (b4o - w->o4_t) * w->o4_w;
+    }
+    if (w->or_w | w->mr_w) {
+        // 案 MA (16.100): 古典 Rapfi の値とのずれ (15.40 の 324 局面) は、相手の「一手で消せない四の線」1 本ごとに −66 (±14、Rapfi の単位)。
+        // G2 は相手の散らばった止め三を重く見すぎる
+        int ro = threat_rest(p4cnt[op]), rm = threat_rest(p4cnt[me]);
+        if (ro > w->or_c) ro = w->or_c;
+        if (rm > w->or_c) rm = w->or_c;
+        v += ro * w->or_w - rm * w->mr_w;
     }
     if (w->race) {   // 脅威の速さの比べ (eval.h、既定は無効)
         int m = eval_threat_level(p4cnt[me]), o = eval_threat_level(p4cnt[op]);
@@ -1106,6 +1122,9 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "thd_c")) g_eval_params.thd_c = (int)v;
     else if (!strcmp(name, "o4_w")) g_eval_params.o4_w = (int)v;
     else if (!strcmp(name, "o4_t")) g_eval_params.o4_t = (int)v;
+    else if (!strcmp(name, "or_w")) g_eval_params.or_w = (int)v;
+    else if (!strcmp(name, "or_c")) g_eval_params.or_c = (int)v;
+    else if (!strcmp(name, "mr_w")) g_eval_params.mr_w = (int)v;
     else if (!strncmp(name, "race_own", 8) && name[8] >= '0' && name[8] < '0' + EVAL_RACE_LEVELS) g_eval_params.race_own[name[8] - '0'] = (int)v;
     else if (!strncmp(name, "race_opp", 8) && name[8] >= '0' && name[8] < '0' + EVAL_RACE_LEVELS) g_eval_params.race_opp[name[8] - '0'] = (int)v;
     else if (!strncmp(name, "threat", 6) && strlen(name) == 9) {
