@@ -777,6 +777,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 案 HV (16.58): HN の順位より後ろの三 (前の反復で争いのなかった三) は延長しない (rs_wx = 1)
             if (sp.rs_wx && three && !four && searched >= hm_lim && !is_pv) ext = 0;
         }
+        // 案 IW (16.84): 根の四 (search.c) と、根の子から rs_r4xp 手目まで (ply 1 = 根の子) の四は rs_r4x/4 段延長する。四と相手の止めで 2 手使うので、根で四と静かな手を比べると
+        // 四の後ろが 2 手浅く読まれ、四が不利に見える (打つべき四を打たない悪手 10/33、15.34)。根の近くだけなので木はほとんど増えない
+        if (sp.rs_r4x && four && ply <= sp.rs_r4xp && sp.rs_r4x > ext) ext = sp.rs_r4x;
         // 案 EF: 種を rs_seedt 点以上増やす静かな手 (次に両取りを作れる準備の手) は rs_seedx だけ延長する
         if (seedon && sp.rs_seedx && !four && !three && list[i].seed >= sp.rs_seedt && sp.rs_seedx > ext &&
             2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_seedx;
@@ -938,6 +941,15 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             board_move(b, q);
             if (searched == 0) {
                 v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, is_pv, !cut && !is_pv);
+                // 案 IV (16.83): 値が深さとともに落ちている PV の延長。PV 節点の 1 手目 (置換表の手) の値が、前の反復のこの節点の値 (正確な値) より
+                // rs_sd 点以上下がったら、その手を rs_sdx/4 段深く読み直す。浅い読みで良く見えた手 (根の悪手) の反駁が出始めた線だけに深さを足し、
+                // 反駁の大きさを早く確かめる (IB の「意外な値の手を深く確かめる」を、PV の手の値の落ち込みに広げる)
+                if (sp.rs_sd && is_pv && ply <= sp.rs_sdp && q == ttmove && tthit && ttflag == TT_EXACT && e.depth < depth && e.depth >= depth - 2 * RSU &&
+                    ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN && v > -SCORE_WIN_MIN && v < ttv - sp.rs_sd && !c->stop &&
+                    2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) {
+                    rs_stat[12]++;
+                    v = -rs_pvs(c, -beta, -alpha, nd + sp.rs_sdx, ply + 1, is_pv, 0);
+                }
             } else {
                 // 案 HP (16.58): 前の反復で争いのなかった順位より後ろの手 (HN) は、まず rs_pp 段の浅い読みで alpha - rs_pm を超えるかだけ見る。
                 // 超えなければ (浅く読んでもはっきり悪いままなら) その値で済ませ、超えたときだけ普段の削った読みをする
