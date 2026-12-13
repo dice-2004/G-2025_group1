@@ -356,6 +356,31 @@ static int evalmoves(Rule rule) {
     return 0;
 }
 
+// 実現確率の当てはめ用: 各行の局面で、近くの空点ごとに「x,y 自分の形 相手の形 相手の直前手との距離 並び 自分の直前手との距離 並び」を出す
+static int candfeat(Rule rule) {
+    static Board b;
+    char line[8192];
+    pattern_init(&rule);
+    while (fgets(line, sizeof line, stdin)) {
+        board_init(&b, 15, &rule);
+        char *s = line;
+        int x, y, k;
+        while (sscanf(s, " %d,%d%n", &x, &y, &k) == 2) { board_move(&b, to_pos(x, y)); s += k; }
+        int me = board_side(&b), op = opp_color(me);
+        int l1 = b.nmoves >= 1 ? b.moves[b.nmoves - 1] : -1, l2 = b.nmoves >= 2 ? b.moves[b.nmoves - 2] : -1;
+        for (int q = 0; q < NCELL; q++) {
+            if (b.cell[q] != EMPTY || !b.near[q]) continue;
+            if (me == BLACK && rule_has_forbidden(&b.rule) && board_is_forbidden(&b, q)) continue;
+            int d1 = 99, a1 = 0, d2 = 99, a2 = 0;
+            if (l1 >= 0) { int dx = abs(pos_x(q) - pos_x(l1)), dy = abs(pos_y(q) - pos_y(l1)); d1 = dx > dy ? dx : dy; a1 = dx == 0 || dy == 0 || dx == dy; }
+            if (l2 >= 0) { int dx = abs(pos_x(q) - pos_x(l2)), dy = abs(pos_y(q) - pos_y(l2)); d2 = dx > dy ? dx : dy; a2 = dx == 0 || dy == 0 || dx == dy; }
+            printf(" %d,%d:%d:%d:%d:%d:%d:%d", pos_x(q), pos_y(q), b.pat4[me][q], b.pat4[op][q], d1, a1, d2, a2);
+        }
+        printf("\n");
+    }
+    return 0;
+}
+
 // λ3 の脅威の数: 各行の局面で、手番側の候補 w ごとに、相手の手 m のうち「m の後に手番側がパスすると相手に VCT
 // (df-pn) がある」ものの数を出す。lambda3 <rule> <1 回の ms (負ならノード数)> <候補の数>
 static int lambda3(Rule rule, int ms, int ncand) {
@@ -722,6 +747,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "features")) return features(rule);
     if (!strcmp(argv[1], "lambda3")) return lambda3(rule, argc > 3 ? atoi(argv[3]) : 20, argc > 4 ? atoi(argv[4]) : 400);
     if (!strcmp(argv[1], "evalmoves")) return evalmoves(rule);
+    if (!strcmp(argv[1], "candfeat")) return candfeat(rule);
     if (!strcmp(argv[1], "moverank")) return moverank(rule);
     if (!strcmp(argv[1], "polfeat")) return polfeat(rule);
     if (!strcmp(argv[1], "census")) return census(rule);

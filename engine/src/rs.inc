@@ -345,7 +345,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     }
     int dp = depth / RSU;
 
-    if (!is_pv && ply > 0 && alpha > -SCORE_WIN_MIN && beta < SCORE_WIN_MIN) {
+    // 案 LB (16.91): 根の近く (ply <= rs_p1d) の刈り込みを止める (ビット 1: 手数の枝刈り、2: 削り、4: 節点の刈り込み (futility など))。
+    // 根の候補の後を別に読むと正解が見える (15.36: 12/14) のは、別の読みでは相手の応手が根の手になり刈られないためか、を確かめる
+    int p1 = sp.rs_p1 && ply <= sp.rs_p1d ? sp.rs_p1 : 0;
+    if (!is_pv && ply > 0 && alpha > -SCORE_WIN_MIN && beta < SCORE_WIN_MIN && !(p1 & 4)) {
         // S4: VCF での見切り (評価が alpha よりずっと下なら、四の静止探索だけで判断する)
         if (sp.rs_raz && (!sp.rs_razd || depth < sp.rs_razd) && eval + sp.rs_raz * (depth + RSU) / RSU < alpha) {   // rs_razd: 浅い所 (depth < rs_razd) だけ (Rapfi の形)
             rs_stat[3]++;
@@ -582,7 +585,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
              ttv > -SCORE_WIN_MIN && ttv < alpha - sp.rs_tq;   // hm_keep: 案 HM で打ち切るとき、自分の形がこれ以上 (pat4) の手も残す (0 = 四だけ)
     int opot = 0;   // 相手が三・四を作れる空点の数 (案 HD/HG/HK)
     if (sp.rs_mcpt || sp.rs_mcpk || sp.rs_qr) for (int k = P4_FLEX3; k <= P4_FLEX4; k++) opot += b->p4cnt[op][k];
-    if (sp.rs_mcp && ply > 0) {
+    if (sp.rs_mcp && ply > 0 && !(p1 & 1)) {
         mcp_lim = sp.rs_ma + sp.rs_mb * depth * depth / (RSU * RSU * 10);
         if (!improving) mcp_lim = mcp_lim * 2 / 3;
         if (mcp_lim < 2) mcp_lim = 2;
@@ -818,7 +821,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
         // S2: 手ごとの削り (最初の手以外、根では 3 手目から)
         int r = 0;
-        if (sp.rs_lmr && depth >= 2 * RSU && searched >= 1 + (ply == 0)) {
+        if (sp.rs_lmr && depth >= 2 * RSU && searched >= 1 + (ply == 0) && !(p1 & 2)) {
             float base = rs_lmr_tab[dp < 63 ? dp : 63][searched < 63 ? searched + 1 : 63];
             r = (int)(base * ((c->id & 1) && sp.rs_hlmr ? sp.rs_hlmr : sp.rs_lmr) * RSU / 200);   // 案 CH: 奇数番の補助スレッドは削りの強さ rs_hlmr
             if (ttpv) r -= RSU / 2 * sp.rs_rpv / 100;
