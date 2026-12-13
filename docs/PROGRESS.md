@@ -16,6 +16,11 @@
 | ブラウザ版 | GitHub Pages https://dice-2004.github.io/G-2025_group1/ (claude/dev への push で自動ビルド・確認・公開)。対局データは Google Apps Script の記録先に自動で記録し、`engine/web/fetch_games.py` (環境変数 G2_COLLECTOR_KEY) で読み出す。2026-11-23 時点で 15 局。アーティファクト版は削除済み。[engine/web/README.md](../engine/web/README.md) |
 | 次の目標 | 完成条件 (2026-12-02 決定): 互角の開局集で Rapfi NNUE に黒番・白番それぞれ 50% 超 (サイトの開局ルールなしの白番は記録のみ)。当面は長い持ち時間 (3〜5 秒) の物差しで上げる |
 
+## 2026-12-13 表でしか埋まらない差の局面を集める (設計のスレッド、THINKING_LOG 16.90)
+- 対局 4000 局面で「表あり Rapfi は正しく、表なし Rapfi と G2 が同じ手で 100 点以上誤る」のは 24 (0.6%)。表ありの手は相手の 3 石の並びをふさぐ手が多い (11/24 対 4/24)。
+- opp_scale を上げると誤り 24 のうち直るのは 3 → 5〜6 だが、3 者一致 72 のうち 3〜7 を壊す。手設計の少数の項で埋める余地は見つからず。
+- 道具: bench/table_gap_collect.py、bench/rapfi_pair_query.py、bench/tablegap_check.sh、題材 bench/puzzles/tablegap_s24・a72_renju.tsv。
+
 ## 2026-12-13 葉の値の揺れを減らす案 KA・KC (設計のスレッド、THINKING_LOG 16.89)
 - 題材 26 局面 (10/30 秒でも残る悪手 12 + 根で悪手を選ぶ 14)、400 万ノードで既定の悪手 12。関係のない引数を 5% 動かすだけで ±3〜5 動く。
 - KA (揺れる葉の評価を 0 に寄せる、`p_rs_lvt`/`rs_lvk`) 8 通り 13〜19、KC (揺れる葉を根の側から悲観的に、`p_rs_lvr`) 4 通り 13〜17、手番の加点 7 通り 10〜19 (でたらめ)。
