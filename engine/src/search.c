@@ -547,7 +547,7 @@ static struct {
     int dfver_l3;       // 1 = その確かめを λ3 (l3.c: 静かな脅威を含む勝ち) で行う (重い。長い持ち時間向け)
     int long_ms;        // 長い持ち時間の削り (案 AC): 1 手の上限がこの ms 以上なら ProbCut・見切り (tfut)・対数の LMR を有効にする (0 = しない)
     int duel, duel_k, duel_min, duel_margin, duel_pred, duel_h;
-    int rb, rb_s, rb_m, rb_min;   // 案 JC (15.37): 根だけ最善優先。本の反復は上限の rb_s % で止め、上位 rb 手の後の局面をそれぞれ rs で反復深化する (浅い候補から、最善より rb_m 点以上低い候補は外す)。残りが上限の rb_min % 未満ならしない
+    int rb, rb_s, rb_m, rb_min, rb_c;   // rb_c: 案 JD (15.38、本の反復は既定のまま、最後の rb_c 反復のどれかで最善手が替わった局面だけ、余った時間で JC をする)   // 案 JC (15.37): 根だけ最善優先。本の反復は上限の rb_s % で止め、上位 rb 手の後の局面をそれぞれ rs で反復深化する (浅い候補から、最善より rb_m 点以上低い候補は外す)。残りが上限の rb_min % 未満ならしない
    // duel_h: 案 JB (15.36、決闘の候補を反復ごとの最善手の履歴 (深さ duel_h 以上、新しい順) から選ぶ。rs では rs_pvs で読む)
    // 根の決闘: 本探索が soft で止まった後、残り時間で上位 1 + duel_k 手だけを 1 段深く読み直す (0 = しない)
     int lts;            // 余った時間の詰み探索 (本探索が soft で止まった後から hard まで。本探索の時間は削らない)。
@@ -571,7 +571,7 @@ static struct {
     .qfit = 0, .qfit_depth = 3, .qkeep = 0, .qkeep_min = 0, .qpot = 0, .qpot_depth = 3, .qpot_w = 1000, .qpot_tact = 99, .probcut = 0, .pc_depth = 5, .pc_margin = 300, .pc_red = 3, .pc_moves = 3, .def_scale = 52, .lmr_tact = 0, .ttfirst = 1, .tfut = 0, .tfut_margin = 600,
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
     .rs = 1, .rs_ql = 0, .rs_c5 = 0, .rs_lmr = 100, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 4096, .rs_mcp = 1, .rs_ma = 6, .rs_mb = 10, .rs_triv = 0, .rs_fut = 500, .rs_raz = 0, .rs_hist = 4096, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0, .rs_ext3 = 4, .rs_ext4 = 0, .rs_tact = 0, .rs_nm = 0, .rs_nmd = 3, .rs_fu = 0, .rs_rpol = 0, .rs_rcm = 4096, .rs_rhc = 0, .rs_rfu = 4096, .rs_rf3 = 0, .rs_rf4 = 0, .rs_hp = 0, .rs_hpd = 3, .rs_rshare = 0, .rs_rage = 0, .rs_rctx = 0, .rs_rfold = 0, .rs_tred = 0, .rs_tredm = 3, .rs_rcol = 0, .rs_rkill = 0, .rs_lz = 0, .rs_lzr = 2, .rs_lzq = 0, .rs_rvit = 0, .rs_e3s = -1, .rs_e3m = -1, .rs_only = 0, .rs_onlyt = 1000, .rs_hlmr = 0, .rs_hrcm = 0, .rs_warm = 0, .rs_qlp = 0, .rs_qlq = 4, .rs_seed = 0, .rs_seedd = 2, .rs_seedr = 0, .rs_seedm = 0, .rs_seedx = 0, .rs_seedt = 3, .rs_loc = 0, .rs_locd = 3, .rs_tdef = 5, .rs_vol = 0, .rs_volpv = 1, .rs_asym = 0, .rs_l2 = 0, .rs_l2d = 2, .rs_l2n = 300, .rs_l2c = 100, .rs_l2m = 3, .rs_l2x = 0, .rs_l2p = 2, .rs_razd = 0, .rs_se = 0, .rs_sete = 8, .rs_sem = 1, .rs_sed = 45, .rs_sedm = 25, .rs_sex = 4, .rs_sex2 = 8, .rs_semc = 1, .rs_seneg = 4, .rc = 0, .rc_ql = 0, .rc_lmr = 100, .rc_rt = 4, .rc_rd = 2, .rc_rh = 4096, .rc_ma = 6, .rc_mb = 10, .rc_fut = 500, .rc_raz = 10, .rc_razd = 11, .rc_se = 7, .rc_sem = 1, .rc_dx = 0, .rs_tz = 0, .rs_tzd = 2, .rs_tzn = 300, .rs_tzx = 4, .rs_tzr = 1, .rs_tzv = 0, .rs_tzvd = 6, .rs_tzvn = 2000, .ws_pct = 0, .ws_ver = 0, .ws_tact = 0, .ws_ext3 = 0, .ws_dmax = 60, .rs_tactd = 0, .rs_tactr = 0, .soft_early = 0, .early_ply = 30, .rs_fast = 1, .rs_kb = 4096, .rs_po = 0, .rs_pod = 3, .rs_f4d = 0, .rs_f4dd = 3, .rs_gap = 0, .rs_gapd = 3, .rs_tc = 0, .rs_tcm = -100000, .rs_lf = 0, .rs_lfa = 0, .rs_dd = 0, .rs_mcpf = 0, .rs_mcs = 100, .rs_mcpt = 0, .rs_mcdk = 0, .rs_mcpk = 0, .rs_qr = 0, .rs_qrt = 4, .rs_wm = 200, .rs_ws = 2, .rs_wd = 8, .rs_wk = 0, .rs_wr = 4, .rs_tq = 0, .rs_tqr = 4, .rs_sv = 0, .rs_sr = 2, .rs_su = 0, .rs_wl = 0, .rs_pp = 0, .rs_pm = 100, .rs_ht = 0, .rs_htx = 0, .rs_htl = 0, .rs_htt = 0, .rs_wq = 0, .rs_wx = 0, .rs_wy = 0, .rs_wym = 0, .rs_e4d = 0, .rs_py = 0, .rs_pyd = 6, .rs_pyp = 8, .rs_pym = 1, .rs_lmrd = 0, .rs_lmrdd = 6, .rs_ia = 0, .rs_xd = 3, .rs_xdm = 300, .rs_xsm = 50, .rs_ic = 0, .rs_icd = 6, .rs_pc = 0, .rs_pcd = 5, .rs_pcr = 3, .rs_pcn = 3, .rs_pcm = 0, .rs_lb = 0, .rs_lbm = 3, .rs_cc = 0, .rs_cct = 2, .rs_idd = 0, .rs_idr = 2, .rs_idm = 1, .rs_kc = 0, .rs_xe = 0, .rs_ts = 0, .rs_tsm = 3, .rs_nr = 0, .rs_nrr = 8, .rs_cv = 0, .rs_cvr = 4, .rs_cvd = 2, .rs_cvm = 1, .rs_aw = 0, .rs_awm = 2000, .rs_xa = 0, .rs_xu = 0, .rs_xdr = 0, .rs_mpv = 0, .rs_mpvw = 300, .rs_mpvm = 0, .rs_mr = 0, .rs_mrd = 2, .rs_mrn = 2, .rs_sd = 0, .rs_sdp = 99, .rs_sdx = 4, .rs_r4x = 0, .rs_r4xp = 0, .rs_e4p = 0, .rs_e4pm = 1, .rs_rxd = 0, .rs_xd2 = 0, .rs_hd = 0, .rs_hdu = 12, .rs_hdd = 8, .rs_hdm = 200, .rs_lvt = 0, .rs_lvk = 30, .rs_lvr = 0, .rs_p1 = 0, .rs_p1d = 1, .rs_dom = 0, .rs_domd = 1, .rs_domk = 1, .rs_domr = 4, .rs_le = 0, .rs_lem = 0, .rs_lp = 0, .rs_lpn = 4, .rs_fx = 0, .rs_fxd = 3, .rs_fxm = 0, .rs_pvx = 0, .f3_opw = -1, .f3_opb = -1, .rs_rdef = 0, .rs_rdefp = 0, .rs_qn = 0, .rs_qnd = 4, .rs_qnm = 300, .rs_qnr = 12, .rs_qnx = 4, .rs_qna = 0,
-    .smp_pick = 1, .smp_solver = 0, .solver_own = 40, .solver_ms = 20, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .duel_h = 0, .rb = 0, .rb_s = 30, .rb_m = 300, .rb_min = 20, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
+    .smp_pick = 1, .smp_solver = 0, .solver_own = 40, .solver_ms = 20, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .duel_h = 0, .rb = 0, .rb_s = 30, .rb_m = 300, .rb_min = 20, .rb_c = 0, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
     .ns = 0, .ns_c3 = 4, .ns_c4 = 4, .ns_lk = 120, .ns_lmin = 2, .ns_r4 = 4, .ns_r3 = 4, .ns_rpv = 4, .ns_rimp = 2, .ns_rh = 0,
     .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0, .ns_qd = 0, .qs4 = 0, .ns_ql = 0, .ns_qlfull = 1, .ns_mt = 0, .ns_mtk = 100, .ns_root = 0,
     .qdepth = 0, .q_min_p4 = P4_BLOCK4_PLUS, .soft_pct = 60, .vct_pct = 20,
@@ -910,6 +910,7 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "rb_s")) sp.rb_s = (int)v;
     else if (!strcmp(name, "rb_m")) sp.rb_m = (int)v;
     else if (!strcmp(name, "rb_min")) sp.rb_min = (int)v;
+    else if (!strcmp(name, "rb_c")) sp.rb_c = (int)v;
     else if (!strcmp(name, "vct_vsvcf")) sp.vct_vsvcf = (int)v;
     else if (!strcmp(name, "ns")) sp.ns = (int)v;
     else if (!strcmp(name, "ns_c3")) sp.ns_c3 = (int)v;
@@ -2258,6 +2259,7 @@ static void rx_put(int p, int v, int d) {
     rx_v[p] = v, rx_d[p] = d;
 }
 static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, SearchResult *res) {
+    double jd_t0 = now_ms() - c->t0;   // 案 JD: 本の反復を始めた時刻 (根の詰め探索の後)
     Board *b = c->b;
     int max_depth = lim->max_depth > 0 ? lim->max_depth : MAX_PLY - 10;
     int prev_score = 0, prev_best = -1, unstable = 0;
@@ -2463,6 +2465,12 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
         if (depth < sp.dgate_depth) c->dgated = 0;
         if (c->dgated && now_ms() - c->t0 >= (double)lim->hard_ms * sp.dgate_soft / 100) break;
         if (lim->soft_ms > 0 && now_ms() - c->t0 >= (double)lim->soft_ms * (unstable ? sp.unstable_pct : 100) / 100) break;
+        // 案 JD: 最後の rb_c 反復のどれかで最善手が替わった (迷っている) なら、詰め探索の後の残り時間の rb_s % を過ぎたところで本の反復を止め、JC に回す
+        if (sp.rb && sp.rb_c && c->id == 0 && lim->hard_ms > 0 && lim->soft_ms > 0 && depth >= 4) {
+            int ch = 0;
+            for (int d = jb_n - 1; d >= 2 && d >= jb_n - sp.rb_c; d--) ch |= jb_best[d] != jb_best[d - 1];
+            if (ch && now_ms() - c->t0 >= jd_t0 + (lim->hard_ms - jd_t0) * sp.rb_s / 100) break;
+        }
         // 根の決闘: 次の反復 (前の反復の duel_pred/10 倍と見込む) が上限までに終わらないなら、ここで止めて上位の手だけを読み直す
         if (sp.duel && sp.duel_pred > 0 && c->id == 0 && lim->hard_ms > 0 && depth >= 4) {
             double t = now_ms(), next;
@@ -2956,6 +2964,12 @@ static void root_bestfirst(Ctx *c, RootMove *root, int nr, const SearchLimits *l
     // 段ごとに、生きている候補を前の段の値の順に 1 段深く読む。段を読み終えたら、最善より rb_m 低い候補を外す (ただし上位 2 手は残す)
     int pos[K], alive[K], cur[K], prevv[K], ord[K];
     for (int i = 0; i < k; i++) pos[i] = root[i].pos, alive[i] = 1, prevv[i] = -i;   // 最初は根の順
+    if (sp.rb_c && k >= 2 && jb_n >= 2) {
+        // 案 JD: 1 つ前の反復の最善手が候補になければ、最後の候補と入れ替える
+        int q = jb_best[jb_n - 2], in = 0;
+        for (int i = 0; i < k; i++) in |= pos[i] == q;
+        if (!in && q >= 0) pos[k - 1] = q;
+    }
     rb_stat[0]++;
     int d0 = res->depth, D = -1, bi = -1, bestD = 0;
     for (int d = d0; d < MAX_PLY - 10; d++) {
@@ -3320,7 +3334,13 @@ static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *re
         (void)stopped;
         if (!c->stop && res->move >= 0 && res->score < SCORE_WIN_MIN && res->score > -SCORE_WIN_MIN) bf_search(c, root, nr, lim, res);
     } else {
-        if (sp.rb && sp.rs && c->id == 0 && lim->hard_ms > 0 && lim->soft_ms > 0 && !lim->ponder) {
+        if (sp.rb && sp.rb_c && sp.rs && c->id == 0 && lim->hard_ms > 0 && lim->soft_ms > 0 && !lim->ponder) {
+            // 案 JD: 本の反復は既定と同じ。最後の rb_c 反復のどれかで最善手が替わった (迷っている) 局面だけ、残りの時間で JC をする
+            iterate(c, root, nr, lim, res);
+            int changed = 0;
+            for (int d = jb_n - 1; d >= 2 && d >= jb_n - sp.rb_c; d--) changed |= jb_best[d] != jb_best[d - 1];
+            if (!c->stop && changed) root_bestfirst(c, root, nr, lim, res);
+        } else if (sp.rb && sp.rs && c->id == 0 && lim->hard_ms > 0 && lim->soft_ms > 0 && !lim->ponder) {
             // 案 JC: 本の反復は上限の rb_s % で止め、残りを根の候補ごとの反復深化に使う
             SearchLimits rl = *lim;
             double el = now_ms() - c->t0;   // 根の詰め探索の時間は除いて、残りの rb_s % を本の反復に
