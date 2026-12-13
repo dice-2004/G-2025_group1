@@ -411,6 +411,12 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (pr >= sp.rs_hdu && es <= 0) depth += RSU, rs_stat[12]++;
         else if (pr >= sp.rs_hdd && depth >= 2 * RSU && es > sp.rs_hdm) depth -= RSU;
     }
+    // 案 LX (16.98): 入れ替わりの延長。前の読みで、置換表の手 (その前の読みの最善手) ではない手が alpha を超えた節点 (読みが深くなって答えが変わった節点) は、
+    // まだ答えが動く途中かもしれないので、次に深く読むとき rs_fx/4 段延ばす。HN/IB と同じく「探索の中で分かったこと」で深さを配る型の、延ばす側
+    if (sp.rs_fx && tthit && e.flip && ply > 0 && excl < 0 && e.depth < depth && depth >= sp.rs_fxd * RSU && (!is_pv || (sp.rs_fxm & 1)) &&
+        2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) depth += sp.rs_fx, rs_stat[12]++;
+    // 案 LY (16.98): PV の節点を rs_pvx/4 段延ばす (根の最善の筋だけ深く読む)
+    if (sp.rs_pvx && is_pv && ply > 0 && excl < 0 && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) depth += sp.rs_pvx;
     int dp = depth / RSU;
 
     // 案 LB (16.91): 根の近く (ply <= rs_p1d) の刈り込みを止める (ビット 1: 手数の枝刈り、2: 削り、4: 節点の刈り込み (futility など))。
@@ -1247,6 +1253,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 best > -SCORE_WIN_MIN && best < SCORE_WIN_MIN && (best - ttv < sp.rs_sv && ttv - best < sp.rs_sv);
     if (sp.rs_ht && excl < 0 && flag == TT_UPPER && !is_pv && searched > 0 && ply >= 2 && ply < MAX_PLY) c->sib_gp[ply] = c->vid[ply - 2], c->sib_cw[ply] = hm_cw;
     if (ply <= MAX_PLY) c->cbest[ply] = bestmove;   // 案 IA
-    if (excl < 0) tt_store_w(b->hash, best, bestmove, depth - rs_pilot_pen, flag, ply, rs_pilot_pen ? 0 : (sp.rs_wm && flag == TT_UPPER && searched > 0 ? (hm_cw + 1 > 255 ? 255 : hm_cw + 1) : 0) | hr_st << 8);
+    if (excl < 0) tt_store_w(b->hash, best, bestmove, depth - rs_pilot_pen, flag, ply, rs_pilot_pen ? 0 : (sp.rs_wm && flag == TT_UPPER && searched > 0 ? (hm_cw + 1 > 255 ? 255 : hm_cw + 1) : 0) | hr_st << 8 | (sp.rs_fx && tthit && e.depth < depth && ((ttmove >= 0 && bestmove >= 0 && bestmove != ttmove) ||
+        ((sp.rs_fxm & 2) && ((ttflag == TT_LOWER && flag == TT_UPPER) || (ttflag == TT_UPPER && flag == TT_LOWER))))) << 9);   // 案 LX: rs_fxm ビット 2 = 上限と下限が入れ替わった節点も
     return best;
 }
