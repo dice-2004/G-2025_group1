@@ -335,6 +335,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (tthit && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN && (ttflag == TT_EXACT || (ttflag == TT_LOWER && ttv > eval) || (ttflag == TT_UPPER && ttv < eval)))
         eval = ttv;
     int improving = ply < 2 || sev > c->seval[ply - 2];
+    // 案 JC (16.87): 後から見た深さの直し (読む深さを、親の削りと 2 つの静的評価で配り直す)。
+    // 親がこの手を大きく削った (rs_hdu 以上) のに、親の手で親の側が悪くなっていない (この局面の評価が親の評価の裏返し以下) なら、削りすぎとみて 1 段深く読む。
+    // 親が rs_hdd 以上削り、この局面の評価と親の評価の和が rs_hdm より大きい (親の手で親の側がはっきり悪くなった) なら、1 段浅く読む
+    if (sp.rs_hd && !is_pv && ply > 1 && excl < 0 && ply < MAX_PLY && c->pred[ply] > 0 && !op_threat) {
+        int pr = c->pred[ply], es = sev + c->seval[ply - 1];
+        if (pr >= sp.rs_hdu && es <= 0) depth += RSU, rs_stat[12]++;
+        else if (pr >= sp.rs_hdd && depth >= 2 * RSU && es > sp.rs_hdm) depth -= RSU;
+    }
     int dp = depth / RSU;
 
     if (!is_pv && ply > 0 && alpha > -SCORE_WIN_MIN && beta < SCORE_WIN_MIN) {
@@ -777,6 +785,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 案 HV (16.58): HN の順位より後ろの三 (前の反復で争いのなかった三) は延長しない (rs_wx = 1)
             if (sp.rs_wx && three && !four && searched >= hm_lim && !is_pv) ext = 0;
         }
+        // 案 IW (16.84): 根の四 (search.c) と、根の子から rs_r4xp 手目まで (ply 1 = 根の子) の四は rs_r4x/4 段延長する。四と相手の止めで 2 手使うので、根で四と静かな手を比べると
+        // 四の後ろが 2 手浅く読まれ、四が不利に見える (打つべき四を打たない悪手 10/33、15.34)。根の近くだけなので木はほとんど増えない
+        if (sp.rs_r4x && four && ply <= sp.rs_r4xp && sp.rs_r4x > ext) ext = sp.rs_r4x;
         // 案 EF: 種を rs_seedt 点以上増やす静かな手 (次に両取りを作れる準備の手) は rs_seedx だけ延長する
         if (seedon && sp.rs_seedx && !four && !three && list[i].seed >= sp.rs_seedt && sp.rs_seedx > ext &&
             2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_seedx;
@@ -916,6 +927,18 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             } else if (!ls.p4cnt[op][P4_FIVE] && !ls.p4cnt[me][P4_FIVE] && !ls.p4cnt[op][P4_FLEX4]) {
                 probe = 1;
                 ev = evaluate_sums(b, op, ls.vsum, (const int16_t (*)[P4_COUNT])ls.p4cnt);
+                // 案 KA (16.89): 揺れる葉の値の割り引き。打った後に三以上を作れる点が両方合わせて rs_lvt 点以上ある葉は、
+                // 次の 1〜2 手で値が大きく動く (根の値が 1 段で ±280 動く元) ので、静的評価を rs_lvk % だけ 0 に寄せる
+                if (sp.rs_lvt) {
+                    int vc = 0;
+                    for (int k = P4_FLEX3; k < P4_FIVE; k++) vc += ls.p4cnt[op][k] + ls.p4cnt[me][k];
+                    if (vc >= sp.rs_lvt) {
+                        ev = ev * (100 - sp.rs_lvk) / 100;
+                        // 案 KC (16.89): 揺れる葉は根の側から見て rs_lvr 点だけ悲観的に見る (読み切れない乱戦を避け、静かに相手の手段を消す手を選ぶ)。
+                        // 根の側は偶数の手数で打つ。ev はこの葉の手番 (相手 op) から見た値なので、根の側が打った手 (ply が偶数) なら ev を上げる
+                        if (sp.rs_lvr) ev += (ply & 1) ? -sp.rs_lvr : sp.rs_lvr;
+                    }
+                }
                 // 案 ER: 揺れる葉の延長。打った後に三以上を作れる点が両方合わせて rs_vol 点以上ある「揺れる」局面は、
                 // 静的評価が当てにならないので、葉で止めずに 1 手読む (rs_volpv = 1 なら PV の上だけ)
                 if (sp.rs_vol && (is_pv || !sp.rs_volpv) && 2 * (ply + 1) < sp.ext_limit * c->root_depth) {
@@ -938,6 +961,15 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             board_move(b, q);
             if (searched == 0) {
                 v = -rs_pvs(c, -beta, -alpha, nd, ply + 1, is_pv, !cut && !is_pv);
+                // 案 IV (16.83): 値が深さとともに落ちている PV の延長。PV 節点の 1 手目 (置換表の手) の値が、前の反復のこの節点の値 (正確な値) より
+                // rs_sd 点以上下がったら、その手を rs_sdx/4 段深く読み直す。浅い読みで良く見えた手 (根の悪手) の反駁が出始めた線だけに深さを足し、
+                // 反駁の大きさを早く確かめる (IB の「意外な値の手を深く確かめる」を、PV の手の値の落ち込みに広げる)
+                if (sp.rs_sd && is_pv && ply <= sp.rs_sdp && q == ttmove && tthit && ttflag == TT_EXACT && e.depth < depth && e.depth >= depth - 2 * RSU &&
+                    ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN && v > -SCORE_WIN_MIN && v < ttv - sp.rs_sd && !c->stop &&
+                    2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) {
+                    rs_stat[12]++;
+                    v = -rs_pvs(c, -beta, -alpha, nd + sp.rs_sdx, ply + 1, is_pv, 0);
+                }
             } else {
                 // 案 HP (16.58): 前の反復で争いのなかった順位より後ろの手 (HN) は、まず rs_pp 段の浅い読みで alpha - rs_pm を超えるかだけ見る。
                 // 超えなければ (浅く読んでもはっきり悪いままなら) その値で済ませ、超えたときだけ普段の削った読みをする
@@ -954,7 +986,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     int wv = -rs_pvs(c, -wa - 1, -wa, nd - r - sp.rs_wy, ply + 1, 0, 1);
                     if (!c->stop && wv <= wa) v = wv, hp_done = 1;
                 }
-                if (!hp_done) v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
+                if (!hp_done) {
+                    if (ply + 1 < MAX_PLY) c->pred[ply + 1] = r;   // 案 JC
+                    v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
+                    if (ply + 1 < MAX_PLY) c->pred[ply + 1] = 0;
+                }
                 // 案 IK (16.72): 大きく削った手 (r が rs_kc/4 段以上) が alpha を超えたら、いきなり元の深さで読み直さず、先に削りを半分にして読む。
                 // そこで落ちればそれで終わり (IB の「浅く読み直す」を段階に広げたもの)
                 // 案 IN (16.75): IB の裏。大きく削った手 (r が rs_nrr/4 段以上) の読みが alpha をわずかに下回った (alpha − rs_nr 点以内) なら、
@@ -980,7 +1016,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     int nd2 = nd;
                     if (sp.rs_xd && v < SCORE_WIN_MIN && best > -SCORE_WIN_MIN) {
                         // 案 IS (16.80): rs_xdr = 1 なら「深く」の基準を最善でなく alpha にする (最善は 1 手目の低い上限であることが多く、今はほぼいつも深くなる)
-                        if (v > (sp.rs_xdr ? alpha : best) + sp.rs_xdm && (sp.rs_xd & 1)) nd2 += RSU;
+                        if (v > (sp.rs_xdr ? alpha : best) + sp.rs_xdm && (sp.rs_xd & 1)) {
+                            nd2 += RSU;
+                            // 案 JB (16.86): とても意外に良かった手 (最善 + rs_xd2 より上) は 2 段深く確かめる (延長の上限の内側だけ)
+                            if (sp.rs_xd2 && v > best + sp.rs_xd2 && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) nd2 += RSU, rs_stat[12]++;
+                        }
                         else if (v < best + sp.rs_xsm && (sp.rs_xd & 2) && nd - RSU > nd - r) nd2 -= RSU;
                     }
                     v = -rs_pvs(c, -alpha - 1, -alpha, nd2, ply + 1, 0, !cut);
