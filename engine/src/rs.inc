@@ -90,6 +90,28 @@ static int rs_relwin(const Board *b, int q, int k, int *dmask, int *lo, int *hi)
     return n;
 }
 
+// 案 LE (16.96): q と a が同じ関係する窓 (盤の中、片方の色の石だけを 1 個以上) に入っているか
+static int rs_sharewin(const Board *b, int q, int a) {
+    if (a < 0) return 0;
+    int dx = pos_x(a) - pos_x(q), dy = pos_y(a) - pos_y(q);
+    int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+    if (!(dx == 0 || dy == 0 || adx == ady) || (adx > ady ? adx : ady) > 4) return 0;
+    int d = dy == 0 ? 0 : dx == 0 ? 1 : (dx > 0) == (dy > 0) ? 2 : 3;
+    int t = d == 0 ? dx : dy;   // a = q + t * DIR_OFFSET[d] (d = 3 は x が減る向き)
+    if (d == 3) t = dy;
+    const int off = DIR_OFFSET[d];
+    int lo = t < 0 ? t : 0, hi = t > 0 ? t : 0;
+    for (int s = hi - 4; s <= lo; s++) {
+        int bk = 0, wh = 0, wall = 0;
+        for (int i = 0; i < 5; i++) {
+            int v = b->cell[q + (s + i) * off];
+            bk += v == BLACK; wh += v == WHITE; wall += v == WALL;
+        }
+        if (!wall && !(bk && wh) && bk + wh >= 1) return 1;
+    }
+    return 0;
+}
+
 static int rs_dominated(const Board *b, int q, int k) {
     int dm, lo, hi;
     int n = rs_relwin(b, q, k, &dm, &lo, &hi);
@@ -927,7 +949,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (dy < 0) dy = -dy;
                 if (!((dx == 0 || dy == 0 || dx == dy) && (dx > dy ? dx : dy) <= 4)) r += sp.rs_ia;
             }
-            else if (hm_lim < (1 << 30) && sp.rs_wl) r -= sp.rs_wl;   // 案 HS: 前の反復で惜しかった順位までの手は rs_wl/4 段少なく削る
+            else if (hm_lim < (1 << 30) && sp.rs_wl) r -= sp.rs_wl;
+            if (sp.rs_le && refu >= 0 && !is_pv && !four && !three && !defend && q != refu && !rs_sharewin(b, q, refu) &&
+                !((sp.rs_lem & 2) && rs_sharewin(b, q, prev))) r += sp.rs_le, rs_stat[12]++;   // 案 HS: 前の反復で惜しかった順位までの手は rs_wl/4 段少なく削る
             if (hq && !four) r += sp.rs_tqr;   // 案 HQ
             if (!four) r += hr_adj;   // 案 HR
             // 案 HZ (16.63): 残りの深さの大きい節点 (深い反復の根に近い所) ほど多く削る。10 秒で伸びない (16.59-16.60) のは、深い反復で 1 段の木の増え方が下がらないため
@@ -1114,7 +1138,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
         if (c->stop) return 0;
         searched++;
-        if (sp.rs_ia && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) refu = c->cbest[ply + 1];   // 案 IA: 1 手目の反駁
+        if ((sp.rs_ia || sp.rs_le) && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) refu = c->cbest[ply + 1];   // 案 IA: 1 手目の反駁
         if (sp.rs_wm && v > alpha0 - sp.rs_wm) hm_cw = searched;   // 案 HM: 惜しかった手の最後の順位
 #ifdef G2_RDUMP
         rs_eb[eb_t][eb_d][2]++;
