@@ -91,7 +91,7 @@ static int rs_relwin(const Board *b, int q, int k, int *dmask, int *lo, int *hi)
 }
 
 // 案 LE (16.96): q と a が同じ関係する窓 (盤の中、片方の色の石だけを 1 個以上) に入っているか
-static int rs_sharewin(const Board *b, int q, int a) {
+static int rs_sharewin_k(const Board *b, int q, int a, int k) {
     if (a < 0) return 0;
     int dx = pos_x(a) - pos_x(q), dy = pos_y(a) - pos_y(q);
     int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
@@ -107,10 +107,11 @@ static int rs_sharewin(const Board *b, int q, int a) {
             int v = b->cell[q + (s + i) * off];
             bk += v == BLACK; wh += v == WHITE; wall += v == WALL;
         }
-        if (!wall && !(bk && wh) && bk + wh >= 1) return 1;
+        if (!wall && !(bk && wh) && bk + wh >= k) return 1;
     }
     return 0;
 }
+static int rs_sharewin(const Board *b, int q, int a) { return rs_sharewin_k(b, q, a, 1); }
 
 static int rs_dominated(const Board *b, int q, int k) {
     int dm, lo, hi;
@@ -309,6 +310,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     Board *b = c->b;
     int me = board_side(b), op = opp_color(me);
     c->pvlen[ply] = 0;
+    if (ply <= MAX_PLY) c->rll[ply] = 0;
     // 葉: 近くの四の静止探索 (相手の五は止めてから)
     if (depth <= 0 && !b->p4cnt[op][P4_FIVE]) {
         rs_stat[1]++;
@@ -723,6 +725,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
     }
     int best = -SCORE_INF, bestmove = -1, alpha0 = alpha, searched = 0, hm_cw = 0, refu = -1;
+    int zl[8], nzl = 0;   // 案 LP
     int gj_pos[16], gj_dir[16], gj_kind[16], gj_n = 0;   // 案 GJ
 #ifdef G2_RDUMP
     int rd_fc = 3;
@@ -741,6 +744,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int q = list[i].pos;
         if (q == excl) continue;
         int a4 = b->pat4[me][q], d4 = b->pat4[op][q];
+        if (sp.rs_lp && ply + 1 <= MAX_PLY) c->rll[ply + 1] = 0;
         int four = a4 >= P4_BLOCK4, three = a4 >= P4_FLEX3 && a4 <= P4_FLEX3_2X;
         int defend = d4 >= P4_FLEX3;   // 相手の三・四の点をふさぐ
         int trivial = a4 < P4_FLEX2 && d4 < P4_FLEX2;
@@ -950,6 +954,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (!((dx == 0 || dy == 0 || dx == dy) && (dx > dy ? dx : dy) <= 4)) r += sp.rs_ia;
             }
             else if (hm_lim < (1 << 30) && sp.rs_wl) r -= sp.rs_wl;
+            if (sp.rs_lp && nzl > 0 && !is_pv && !four && !three && !defend) {
+                int hit = 0;
+                for (int k = 0; k < nzl && !hit; k++) hit = zl[k] == q || rs_sharewin_k(b, q, zl[k], 0);
+                if (!hit) r += sp.rs_lp, rs_stat[12]++;
+            }
             if (sp.rs_le && refu >= 0 && !is_pv && !four && !three && !defend && q != refu && !rs_sharewin(b, q, refu) &&
                 !((sp.rs_lem & 2) && rs_sharewin(b, q, prev))) r += sp.rs_le, rs_stat[12]++;   // 案 HS: 前の反復で惜しかった順位までの手は rs_wl/4 段少なく削る
             if (hq && !four) r += sp.rs_tqr;   // 案 HQ
@@ -1139,6 +1148,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (c->stop) return 0;
         searched++;
         if ((sp.rs_ia || sp.rs_le) && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) refu = c->cbest[ply + 1];   // 案 IA: 1 手目の反駁
+        if (sp.rs_lp && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) {   // 案 LP: 1 手目の反駁の読み筋
+            nzl = c->rll[ply + 1] < sp.rs_lpn ? c->rll[ply + 1] : sp.rs_lpn;
+            for (int k = 0; k < nzl; k++) zl[k] = c->rl[ply + 1][k];
+        }
         if (sp.rs_wm && v > alpha0 - sp.rs_wm) hm_cw = searched;   // 案 HM: 惜しかった手の最後の順位
 #ifdef G2_RDUMP
         rs_eb[eb_t][eb_d][2]++;
@@ -1149,6 +1162,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 #endif
         if (v > best) {
             best = v;
+            if (sp.rs_lp && ply <= MAX_PLY) {   // 案 LP: PV でない節点も最善の読み筋を残す
+                int n1 = ply + 1 <= MAX_PLY ? c->rll[ply + 1] : 0;
+                if (n1 > 7) n1 = 7;
+                c->rl[ply][0] = (int16_t)q;
+                for (int k = 0; k < n1; k++) c->rl[ply][k + 1] = c->rl[ply + 1][k];
+                c->rll[ply] = (uint8_t)(n1 + 1);
+            }
             if (v > alpha) {
                 bestmove = q;
                 if (is_pv) {
