@@ -992,7 +992,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     int nd2 = nd;
                     if (sp.rs_xd && v < SCORE_WIN_MIN && best > -SCORE_WIN_MIN) {
                         // 案 IS (16.80): rs_xdr = 1 なら「深く」の基準を最善でなく alpha にする (最善は 1 手目の低い上限であることが多く、今はほぼいつも深くなる)
-                        if (v > (sp.rs_xdr ? alpha : best) + sp.rs_xdm && (sp.rs_xd & 1)) nd2 += RSU;
+                        if (v > (sp.rs_xdr ? alpha : best) + sp.rs_xdm && (sp.rs_xd & 1)) {
+                            nd2 += RSU;
+                            // 案 JB (16.86): とても意外に良かった手 (最善 + rs_xd2 より上) は 2 段深く確かめる (延長の上限の内側だけ)
+                            if (sp.rs_xd2 && v > best + sp.rs_xd2 && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) nd2 += RSU, rs_stat[12]++;
+                        }
                         else if (v < best + sp.rs_xsm && (sp.rs_xd & 2) && nd - RSU > nd - r) nd2 -= RSU;
                     }
                     v = -rs_pvs(c, -alpha - 1, -alpha, nd2, ply + 1, 0, !cut);
