@@ -62,6 +62,73 @@ static void rs_offtab_init(void) {
 }
 static inline int rs_off(int q, int prev) { return (sp.rs_rfold ? rs_offtab_f : rs_offtab)[NCELL + q - prev]; }
 
+// 案 LD (16.95): 支配された点 (Hex の劣った点の考えを五目並べの窓に当てる)。
+// 空点 q の「関係する窓」= q を含む 5 マスの窓で、盤の外にかからず、片方の色の石だけを k 個以上含むもの (両方の色を含む窓は誰の五にもならない)。
+// q の関係する窓がすべて 1 本の線 (方向 d) にあれば、それらの窓の共通部分にある別の空点 p は q の窓をすべて含む。p の関係する窓が q より多ければ、
+// p に打つ方が q に打つより (自分の五の元にも、相手の窓をふさぐにも) 少なくとも同じだけ良い (窓のハイパーグラフの上の Maker-Breaker の支配)。
+// 戻り値: 0 = 支配されない、1 = 支配される、2 = 関係する窓がない
+static int rs_relwin(const Board *b, int q, int k, int *dmask, int *lo, int *hi) {
+    int n = 0;
+    *dmask = 0; *lo = -4; *hi = 4;
+    for (int d = 0; d < 4; d++) {
+        const int off = DIR_OFFSET[d];
+        int c[9];
+        for (int t = -4; t <= 4; t++) c[t + 4] = b->cell[q + t * off];
+        for (int s = -4; s <= 0; s++) {
+            int bk = 0, wh = 0, wall = 0;
+            for (int i = 0; i < 5; i++) {
+                int v = c[s + i + 4];
+                bk += v == BLACK; wh += v == WHITE; wall += v == WALL;
+            }
+            if (wall || (bk && wh) || bk + wh < k) continue;
+            n++;
+            *dmask |= 1 << d;
+            if (s > *lo) *lo = s;
+            if (s + 4 < *hi) *hi = s + 4;
+        }
+    }
+    return n;
+}
+
+// 案 LE (16.96): q と a が同じ関係する窓 (盤の中、片方の色の石だけを 1 個以上) に入っているか
+static int rs_sharewin_k(const Board *b, int q, int a, int k) {
+    if (a < 0) return 0;
+    int dx = pos_x(a) - pos_x(q), dy = pos_y(a) - pos_y(q);
+    int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+    if (!(dx == 0 || dy == 0 || adx == ady) || (adx > ady ? adx : ady) > 4) return 0;
+    int d = dy == 0 ? 0 : dx == 0 ? 1 : (dx > 0) == (dy > 0) ? 2 : 3;
+    int t = d == 0 ? dx : dy;   // a = q + t * DIR_OFFSET[d] (d = 3 は x が減る向き)
+    if (d == 3) t = dy;
+    const int off = DIR_OFFSET[d];
+    int lo = t < 0 ? t : 0, hi = t > 0 ? t : 0;
+    for (int s = hi - 4; s <= lo; s++) {
+        int bk = 0, wh = 0, wall = 0;
+        for (int i = 0; i < 5; i++) {
+            int v = b->cell[q + (s + i) * off];
+            bk += v == BLACK; wh += v == WHITE; wall += v == WALL;
+        }
+        if (!wall && !(bk && wh) && bk + wh >= k) return 1;
+    }
+    return 0;
+}
+static int rs_sharewin(const Board *b, int q, int a) { return rs_sharewin_k(b, q, a, 1); }
+
+static int rs_dominated(const Board *b, int q, int k) {
+    int dm, lo, hi;
+    int n = rs_relwin(b, q, k, &dm, &lo, &hi);
+    if (!n) return 2;
+    if (dm & (dm - 1)) return 0;
+    int d = dm == 1 ? 0 : dm == 2 ? 1 : dm == 4 ? 2 : 3;
+    for (int t = lo; t <= hi; t++) {
+        if (!t) continue;
+        int p = q + t * DIR_OFFSET[d];
+        if (b->cell[p] != EMPTY) continue;
+        int dm2, lo2, hi2;
+        if (rs_relwin(b, p, k, &dm2, &lo2, &hi2) > n) return 1;
+    }
+    return 0;
+}
+
 static int16_t rs_rfu[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rfu: 位置によらない続けの手の履歴 (2 手前の自分の手からのずれ)
 static int16_t rs_rf3[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf3: 3 手前 (相手の前の手) からのずれ
 static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 手前 (自分の前の前の手) からのずれ
@@ -243,6 +310,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     Board *b = c->b;
     int me = board_side(b), op = opp_color(me);
     c->pvlen[ply] = 0;
+    if (ply <= MAX_PLY) c->rll[ply] = 0;
     // 葉: 近くの四の静止探索 (相手の五は止めてから)
     if (depth <= 0 && !b->p4cnt[op][P4_FIVE]) {
         rs_stat[1]++;
@@ -657,6 +725,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
     }
     int best = -SCORE_INF, bestmove = -1, alpha0 = alpha, searched = 0, hm_cw = 0, refu = -1;
+    int zl[8], nzl = 0;   // 案 LP
     int gj_pos[16], gj_dir[16], gj_kind[16], gj_n = 0;   // 案 GJ
 #ifdef G2_RDUMP
     int rd_fc = 3;
@@ -675,9 +744,20 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int q = list[i].pos;
         if (q == excl) continue;
         int a4 = b->pat4[me][q], d4 = b->pat4[op][q];
+        if (sp.rs_lp && ply + 1 <= MAX_PLY) c->rll[ply + 1] = 0;
         int four = a4 >= P4_BLOCK4, three = a4 >= P4_FLEX3 && a4 <= P4_FLEX3_2X;
         int defend = d4 >= P4_FLEX3;   // 相手の三・四の点をふさぐ
         int trivial = a4 < P4_FLEX2 && d4 < P4_FLEX2;
+        // 案 LD (16.95): 支配された点の静かな手は読まない (ビット 1) か、多く削る (ビット 2)
+        int dom = 0;
+        if (sp.rs_dom && ply > 0 && searched > 0 && !four && !three && !defend && !op_threat && depth >= sp.rs_domd * RSU) {
+            int dr = rs_dominated(b, q, sp.rs_domk);
+            if (dr == 1 || (dr == 2 && (sp.rs_dom & 4))) {
+                rs_stat[12]++;
+                if (sp.rs_dom & 1) continue;
+                dom = 1;
+            }
+        }
         // 案 EV: 静かな手でも、打った後にもう 1 手打てたら VCF がある手 (VCF の脅し、λ2) は攻めの手とみなす。
         // 調べるのは止め三以上 (rs_l2p) を作る手だけ (新しい四の点を作らない手は VCF の脅しにほぼならない)。
         // 三・四と同じく手数の枝刈りと削りから外し (rs_l2m のビット 1・2)、rs_l2x だけ延長する。VCF を調べた局面数はノードに足す
@@ -873,7 +953,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (dy < 0) dy = -dy;
                 if (!((dx == 0 || dy == 0 || dx == dy) && (dx > dy ? dx : dy) <= 4)) r += sp.rs_ia;
             }
-            else if (hm_lim < (1 << 30) && sp.rs_wl) r -= sp.rs_wl;   // 案 HS: 前の反復で惜しかった順位までの手は rs_wl/4 段少なく削る
+            else if (hm_lim < (1 << 30) && sp.rs_wl) r -= sp.rs_wl;
+            if (sp.rs_lp && nzl > 0 && !is_pv && !four && !three && !defend) {
+                int hit = 0;
+                for (int k = 0; k < nzl && !hit; k++) hit = zl[k] == q || rs_sharewin_k(b, q, zl[k], 0);
+                if (!hit) r += sp.rs_lp, rs_stat[12]++;
+            }
+            if (sp.rs_le && refu >= 0 && !is_pv && !four && !three && !defend && q != refu && !rs_sharewin(b, q, refu) &&
+                !((sp.rs_lem & 2) && rs_sharewin(b, q, prev))) r += sp.rs_le, rs_stat[12]++;   // 案 HS: 前の反復で惜しかった順位までの手は rs_wl/4 段少なく削る
             if (hq && !four) r += sp.rs_tqr;   // 案 HQ
             if (!four) r += hr_adj;   // 案 HR
             // 案 HZ (16.63): 残りの深さの大きい節点 (深い反復の根に近い所) ほど多く削る。10 秒で伸びない (16.59-16.60) のは、深い反復で 1 段の木の増え方が下がらないため
@@ -891,6 +978,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     }
                 }
             }
+            if (dom) r += sp.rs_domr;
             if (sp.rs_lmrd && !four && depth > sp.rs_lmrdd * RSU) r += (depth - sp.rs_lmrdd * RSU) * sp.rs_lmrd / 100;   // 超えた 1 手ごとに rs_lmrd % 手
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
@@ -1059,7 +1147,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
         if (c->stop) return 0;
         searched++;
-        if (sp.rs_ia && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) refu = c->cbest[ply + 1];   // 案 IA: 1 手目の反駁
+        if ((sp.rs_ia || sp.rs_le) && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) refu = c->cbest[ply + 1];   // 案 IA: 1 手目の反駁
+        if (sp.rs_lp && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) {   // 案 LP: 1 手目の反駁の読み筋
+            nzl = c->rll[ply + 1] < sp.rs_lpn ? c->rll[ply + 1] : sp.rs_lpn;
+            for (int k = 0; k < nzl; k++) zl[k] = c->rl[ply + 1][k];
+        }
         if (sp.rs_wm && v > alpha0 - sp.rs_wm) hm_cw = searched;   // 案 HM: 惜しかった手の最後の順位
 #ifdef G2_RDUMP
         rs_eb[eb_t][eb_d][2]++;
@@ -1070,6 +1162,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 #endif
         if (v > best) {
             best = v;
+            if (sp.rs_lp && ply <= MAX_PLY) {   // 案 LP: PV でない節点も最善の読み筋を残す
+                int n1 = ply + 1 <= MAX_PLY ? c->rll[ply + 1] : 0;
+                if (n1 > 7) n1 = 7;
+                c->rl[ply][0] = (int16_t)q;
+                for (int k = 0; k < n1; k++) c->rl[ply][k + 1] = c->rl[ply + 1][k];
+                c->rll[ply] = (uint8_t)(n1 + 1);
+            }
             if (v > alpha) {
                 bestmove = q;
                 if (is_pv) {
