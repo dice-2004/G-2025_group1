@@ -335,6 +335,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (tthit && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN && (ttflag == TT_EXACT || (ttflag == TT_LOWER && ttv > eval) || (ttflag == TT_UPPER && ttv < eval)))
         eval = ttv;
     int improving = ply < 2 || sev > c->seval[ply - 2];
+    // 案 JC (16.87): 後から見た深さの直し (読む深さを、親の削りと 2 つの静的評価で配り直す)。
+    // 親がこの手を大きく削った (rs_hdu 以上) のに、親の手で親の側が悪くなっていない (この局面の評価が親の評価の裏返し以下) なら、削りすぎとみて 1 段深く読む。
+    // 親が rs_hdd 以上削り、この局面の評価と親の評価の和が rs_hdm より大きい (親の手で親の側がはっきり悪くなった) なら、1 段浅く読む
+    if (sp.rs_hd && !is_pv && ply > 1 && excl < 0 && ply < MAX_PLY && c->pred[ply] > 0 && !op_threat) {
+        int pr = c->pred[ply], es = sev + c->seval[ply - 1];
+        if (pr >= sp.rs_hdu && es <= 0) depth += RSU, rs_stat[12]++;
+        else if (pr >= sp.rs_hdd && depth >= 2 * RSU && es > sp.rs_hdm) depth -= RSU;
+    }
     int dp = depth / RSU;
 
     if (!is_pv && ply > 0 && alpha > -SCORE_WIN_MIN && beta < SCORE_WIN_MIN) {
@@ -966,7 +974,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     int wv = -rs_pvs(c, -wa - 1, -wa, nd - r - sp.rs_wy, ply + 1, 0, 1);
                     if (!c->stop && wv <= wa) v = wv, hp_done = 1;
                 }
-                if (!hp_done) v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
+                if (!hp_done) {
+                    if (ply + 1 < MAX_PLY) c->pred[ply + 1] = r;   // 案 JC
+                    v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
+                    if (ply + 1 < MAX_PLY) c->pred[ply + 1] = 0;
+                }
                 // 案 IK (16.72): 大きく削った手 (r が rs_kc/4 段以上) が alpha を超えたら、いきなり元の深さで読み直さず、先に削りを半分にして読む。
                 // そこで落ちればそれで終わり (IB の「浅く読み直す」を段階に広げたもの)
                 // 案 IN (16.75): IB の裏。大きく削った手 (r が rs_nrr/4 段以上) の読みが alpha をわずかに下回った (alpha − rs_nr 点以内) なら、
