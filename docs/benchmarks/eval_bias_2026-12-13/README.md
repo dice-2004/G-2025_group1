@@ -1,0 +1,6 @@
+# G2 の評価と古典 Rapfi の値のずれ (2026-12-13、THINKING_LOG 15.40)
+- pos.txt: 互角セット 3 秒 対 古典 Rapfi の対局 (jb/jc/jd の対照、同じ既定) から、終わりの 18 手より前の局面 900 (手番側から見る)
+- census.txt: `g2-test census` の 1 行目 (行番号 -1 静的評価 手番側の Pattern4 の点の数 12 種 相手の 12 種)
+- g2s30k.txt: G2 の 3 万ノードの探索 (詰め探索なし、`G2_PARAMS=vct_pct=0,ts_pct=0 G2_NODES=30000 g2-test timed renju 60000 1`)
+- rap300k.txt: 古典 Rapfi 30 万ノードの手と値 (表あり、NNUE は使わない)
+- `python3 ana.py 1.6 3.8` で result.txt (引数は静的値・探索値の目盛りの倍率)
