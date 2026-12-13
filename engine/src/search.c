@@ -404,6 +404,17 @@ static inline int evaluate_sums(const Board *b, int me, const int32_t *vsum, con
         if (b4o > 8) b4o = 8;
         v += f3m * w->cnt_f3_me - f3o * w->cnt_f3_op + b4m * w->cnt_b4_me - b4o * w->cnt_b4_op;
     }
+    if (w->thd_w | w->o4_w) {
+        // 案 LZ (16.99): 脅威の多い側を有利に見すぎる偏り (THINKING_LOG 15.40: 古典 Rapfi の値とのずれが脅威の差に比例する) を、差を切った足し算で戻す
+        const int16_t *cm = p4cnt[me], *co = p4cnt[op];
+        int f3m = cm[P4_FLEX3] + cm[P4_FLEX3_PLUS] + cm[P4_FLEX3_2X], f3o = co[P4_FLEX3] + co[P4_FLEX3_PLUS] + co[P4_FLEX3_2X];
+        int b4m = cm[P4_BLOCK4] + cm[P4_BLOCK4_PLUS] + cm[P4_BLOCK4_FLEX3], b4o = co[P4_BLOCK4] + co[P4_BLOCK4_PLUS] + co[P4_BLOCK4_FLEX3];
+        int d = (f3m + b4m) - (f3o + b4o);
+        if (d > w->thd_c) d = w->thd_c;
+        if (d < -w->thd_c) d = -w->thd_c;
+        v += d * w->thd_w;
+        if (b4o > w->o4_t) v += (b4o - w->o4_t) * w->o4_w;
+    }
     if (w->race) {   // 脅威の速さの比べ (eval.h、既定は無効)
         int m = eval_threat_level(p4cnt[me]), o = eval_threat_level(p4cnt[op]);
         v += o >= m ? w->race_own[m] : -w->race_opp[o];
@@ -1091,6 +1102,10 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "cnt_f3_op")) g_eval_params.cnt_f3_op = (int)v;
     else if (!strcmp(name, "cnt_b4_me")) g_eval_params.cnt_b4_me = (int)v;
     else if (!strcmp(name, "cnt_b4_op")) g_eval_params.cnt_b4_op = (int)v;
+    else if (!strcmp(name, "thd_w")) g_eval_params.thd_w = (int)v;
+    else if (!strcmp(name, "thd_c")) g_eval_params.thd_c = (int)v;
+    else if (!strcmp(name, "o4_w")) g_eval_params.o4_w = (int)v;
+    else if (!strcmp(name, "o4_t")) g_eval_params.o4_t = (int)v;
     else if (!strncmp(name, "race_own", 8) && name[8] >= '0' && name[8] < '0' + EVAL_RACE_LEVELS) g_eval_params.race_own[name[8] - '0'] = (int)v;
     else if (!strncmp(name, "race_opp", 8) && name[8] >= '0' && name[8] < '0' + EVAL_RACE_LEVELS) g_eval_params.race_opp[name[8] - '0'] = (int)v;
     else if (!strncmp(name, "threat", 6) && strlen(name) == 9) {
