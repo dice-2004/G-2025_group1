@@ -772,6 +772,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
             if (four && sp.rs_ext4 > ext) ext = sp.rs_ext4;
             if (four && op_threat && sp.rs_e4d > ext) ext = sp.rs_e4d;   // 案 HX: 受けの四 (相手に活三がある節点の四) だけ延長
+            // 案 JA (15.35): 四の延長を、根の判断に効く所 (ビット 1: PV の節点、ビット 2: 根から 2 手以内) に限る。全部の四の延長 (ext4) は木が 2〜5 倍で 3 秒に負けた
+            if (four && sp.rs_e4p > ext && (((sp.rs_e4pm & 1) && is_pv) || ((sp.rs_e4pm & 2) && ply < 2))) ext = sp.rs_e4p;
             // 案 HV (16.58): HN の順位より後ろの三 (前の反復で争いのなかった三) は延長しない (rs_wx = 1)
             if (sp.rs_wx && three && !four && searched >= hm_lim && !is_pv) ext = 0;
         }
