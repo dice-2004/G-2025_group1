@@ -1132,6 +1132,18 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     r -= RSU;
                     v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
                 }
+                // 案 MB (16.103): ふさぐ手の惜しい読みの読み直し。相手の三・四の点 (形が rs_bkt 以上) をふさぐ手の削った読みが、alpha をわずかに下回った
+                // (alpha − rs_bk 点以内) なら、受けが効いているのに削りで見えていないとみて読み直す (15.43: 深い読みの良い手が浅い読みで最初に浅くなった所の
+                // 半分は、削られ読み直されなかったふさぐ手)。IN (16.75) は全部の手で削りを 1 段減らしただけ。ここはふさぐ手だけ・相手の脅威のある節点だけで、元の深さまで読む
+                if (sp.rs_bk && v <= alpha && v > alpha - sp.rs_bk && r > 0 && d4 >= sp.rs_bkt && !four && !c->stop && alpha < SCORE_WIN_MIN && alpha > -SCORE_WIN_MIN) {
+                    const int16_t *co = b->p4cnt[op];
+                    int nthr = sp.rs_bkn ? co[P4_FLEX3] + co[P4_FLEX3_PLUS] + co[P4_FLEX3_2X] + co[P4_BLOCK4] + co[P4_BLOCK4_PLUS] + co[P4_BLOCK4_FLEX3] : 0;
+                    if (nthr >= sp.rs_bkn) {
+                        rs_stat[12]++;
+                        r = (sp.rs_bkm & 1) ? 0 : r - RSU;
+                        v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
+                    }
+                }
                 if (sp.rs_kc && v > alpha && r >= sp.rs_kc && !c->stop) {
                     int rh = (r / 2) / RSU * RSU;
                     if (rh > 0) v = -rs_pvs(c, -alpha - 1, -alpha, nd - rh, ply + 1, 0, 1), rs_stat[12]++;
