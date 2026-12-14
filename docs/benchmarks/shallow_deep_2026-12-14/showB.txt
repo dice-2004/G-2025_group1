@@ -1,0 +1,95 @@
+#102 S 7,8 D 10,6 sdep 12 ddep 13 switch 13 | S sh -956 deep -29972 | D sh -975 deep -1764 Drank 4
+   its 1:8,5:914 2:7,8:456 3:7,8:801 4:7,8:414 5:7,8:630 6:7,8:-169 7:7,8:196 8:7,8:-54 9:7,8:-627 10:7,8:-251 11:7,8:-1158 12:7,8:-956 13:10,6:-1515
+    S_tr refu -1,-1 1:full(i0,r0,hm-1,t1d) 2:full(i0,r0,hm-1,t0d) 3:full(i0,r0,hm-1,t0) 4:full(i0,r0,hm-1,t0f) 5:forced 6:full(i0,r0,hm-1,t1) 7:full(i0,r0,hm-1,t0d) 8:full(i0,r0,hm-1,t0d) 9:lmr(i11,r5,hm-1,t0d)
+    S_xtr refu -1,-1 1:notvisited
+    D_tr refu 7,8 1:notvisited
+    D_xtr refu 7,8 1:full(i0,r0,hm-1,t1d) 2:full(i0,r0,hm5,t0d) 3:notvisited
+    abl 
+#5 S 10,4 D 6,5 sdep 12 ddep 14 switch 14 | S sh 782 deep 654 | D sh 734 deep 1631 Drank 18
+   its 1:7,7:715 2:7,7:1057 3:7,7:250 4:10,4:738 5:10,4:1025 6:10,4:475 7:10,4:109 8:10,4:666 9:10,4:1180 10:10,4:877 11:10,4:755 12:10,4:782 13:10,4:619 14:6,5:1668
+    S_tr refu 10,2 1:full(i0,r0,hm-1,t0f) 2:forced 3:full(i0,r0,hm-1,t0d) 4:lmr(i70,r9,hm-1,t1)
+    D_tr refu 9,9 1:full(i0,r0,hm-1,t1d) 2:lmr(i3,r7,hm8,t0d)
+    abl 
+#110 S 4,9 D 5,11 sdep 11 ddep 14 switch 13 | S sh 162 deep -232 | D sh 167 deep 377 Drank 0
+   its 1:5,9:728 2:6,6:106 3:4,6:201 4:4,9:237 5:4,9:83 6:4,9:15 7:4,9:-74 8:4,9:104 9:5,11:208 10:5,11:288 11:5,11:167 12:4,9:-276 13:5,11:348 14:5,11:308
+    S_tr refu 5,4 1:notvisited
+    S_xtr refu 5,4 1:full(i0,r0,hm-1,t0) 2:end(d36)
+    D_tr refu 3,9 1:full(i0,r0,hm-1,t1) 2:full(i0,r0,hm-1,t0d) 3:full(i2,r0,hm-1,t1) 4:full(i0,r0,hm-1,t0d) 5:notvisited
+    abl rs_lmr=0 rs_mcp=0 rs_wr=0 rs_xd=0
+#116 S 8,10 D 9,10 sdep 11 ddep 14 switch 12 | S sh -1122 deep -1894 | D sh -1132 deep -1585 Drank 34
+   its 1:8,9:-661 2:8,9:-208 3:6,9:-709 4:6,10:-515 5:4,9:-796 6:4,9:-673 7:4,9:-577 8:4,9:-617 9:4,9:-591 10:8,10:-1069 11:8,10:-1122 12:9,10:-1251 13:9,10:-1410 14:9,10:-1413
+    S_tr refu 9,9 1:full(i0,r0,hm-1,t0) 2:lmr(i6,r7,hm-1,t0)
+    D_tr refu 8,9 1:lmr(i1,r3,hm-1,t0)
+    D_xtr refu 8,9 1:lmr(i5,r3,hm-1,t1) 2:full(i0,r0,hm4,t0d) 3:notvisited
+    abl rs_fut=0
+#150 S 12,8 D 10,8 sdep 12 ddep 13 switch 13 | S sh 745 deep 714 | D sh 617 deep 698 Drank 1
+   its 1:10,8:363 2:10,8:657 3:12,8:1250 4:12,8:1506 5:12,8:1732 6:12,8:1723 7:12,8:1351 8:12,8:890 9:12,8:984 10:12,8:947 11:12,8:680 12:12,8:745 13:10,8:917
+    S_tr refu 10,10 1:full(i0,r0,hm-1,t0d) 2:full(i0,r0,hm-1,t1) 3:full(i0,r0,hm-1,t0d) 4:lmr(i23,r6,hm-1,t1)
+    D_tr refu 12,8 1:full(i1,r0,hm-1,t0d) 2:full(i0,r0,hm-1,t1) 3:full(i0,r0,hm-1,t0d) 4:full(i2,r0,hm-1,t1) 5:tt(d36)
+    abl rs_fut=0 rs_ext3=0
+#207 S 9,10 D 11,8 sdep 11 ddep 13 switch 13 | S sh -1322 deep -5677 | D sh -2073 deep -2633 Drank 0
+   its 1:10,4:-39 2:7,3:-275 3:4,6:-263 4:4,6:-825 5:11,8:-272 6:11,8:-627 7:11,8:-625 8:11,8:-1167 9:11,8:-1613 10:11,8:-1489 11:9,10:-1322 12:9,10:-1944 13:11,8:-2098
+    S_tr refu -1,-1 1:full(i6,r0,hm-1,t1) 2:full(i0,r0,hm-1,t0d) 3:full(i0,r0,hm2,t1) 4:full(i0,r0,hm-1,t0f) 5:forced 6:full(i0,r0,hm-1,t0d) 7:lmr(i5,r10,hm2,t0d)
+    S_xtr refu -1,-1 1:notvisited
+    D_tr refu 8,8 1:full(i1,r0,hm-1,t0d) 2:notvisited
+    D_xtr refu 8,8 1:full(i0,r0,hm-1,t1d) 2:lmr(i1,r2,hm-1,t0d) 3:full(i0,r0,hm-1,t0d) 4:lmr(i44,r7,hm-1,t1)
+    abl rs_lmr=0 rs_mcp=0 rs_wr=0 rs_xd=0 rs_fut=0
+#225 S 10,6 D 8,8 sdep 13 ddep 13 switch None | S sh -442 deep -641 | D sh -453 deep -1207 Drank 2
+   its 1:10,6:-579 2:10,6:-333 3:8,8:-291 4:8,4:-142 5:8,4:43 6:8,4:299 7:8,4:-646 8:10,6:-165 9:10,6:-41 10:10,6:-508 11:10,6:-172 12:10,6:84 13:10,6:-442
+    S_tr refu 7,3 1:lmr(i8,r9,hm-1,t0d) 2:lmr(i48,r14,hm-1,t0)
+    D_tr refu 5,6 1:notvisited
+    D_xtr refu 5,6 1:full(i0,r0,hm-1,t0) 2:full(i0,r0,hm28,t0d) 3:notvisited
+    abl 
+#245 S 5,6 D 4,4 sdep 12 ddep 14 switch 14 | S sh -320 deep -425 | D sh -321 deep 172 Drank 1
+   its 1:4,7:473 2:4,4:79 3:5,6:81 4:5,6:-483 5:5,6:-60 6:5,6:-14 7:5,6:194 8:5,6:218 9:5,6:-31 10:5,6:-60 11:5,6:45 12:5,6:-320 13:5,6:-159 14:4,4:-207
+    S_tr refu 4,7 1:full(i0,r0,hm-1,t0d) 2:full(i0,r0,hm-1,t0d) 3:full(i1,r0,hm-1,t0d) 4:notvisited
+    D_tr refu 4,7 1:full(i0,r0,hm-1,t0d) 2:full(i3,r0,hm-1,t0f) 3:forced 4:tt(d36)
+    abl rs_wr=0
+#256 S 8,7 D 9,6 sdep 12 ddep 14 switch 14 | S sh 31 deep -141 | D sh -325 deep 89 Drank 2
+   its 1:7,4:869 2:7,4:353 3:7,6:151 4:9,6:351 5:9,6:182 6:8,7:238 7:8,7:82 8:8,7:231 9:8,7:229 10:8,7:18 11:8,7:-248 12:8,7:31 13:8,7:71 14:9,6:141
+    S_tr refu -1,-1 1:full(i3,r0,hm-1,t1d) 2:full(i0,r0,hm-1,t0fd) 3:forced 4:full(i0,r0,hm-1,t0fd) 5:forced 6:full(i0,r0,hm-1,t1) 7:full(i0,r0,hm-1,t0d) 8:notvisited
+    S_xtr refu 4,4 1:notvisited
+    D_tr refu 7,6 1:notvisited
+    D_xtr refu 7,6 1:full(i0,r0,hm-1,t0d) 2:lmr(i3,r6,hm20,t0d)
+    abl rs_mcp=0 rs_wr=0 rs_xd=0 rs_fut=0
+#314 S 8,11 D 5,8 sdep 13 ddep 13 switch None | S sh -5364 deep -29980 | D sh -5871 deep -29980 Drank 0
+   its 1:5,8:-1340 2:5,8:-1485 3:5,8:-851 4:5,8:-874 5:5,8:-1514 6:5,8:-1032 7:5,8:-1043 8:5,8:-1590 9:5,8:-2821 10:5,8:-2538 11:5,8:-2406 12:5,8:-2404 13:8,11:-5364
+    S_tr refu 3,6 1:end(d48)
+    S_xtr refu 3,6 1:full(i0,r0,hm-1,t0f) 2:forced 3:end(d44)
+    D_tr refu 8,7 1:end(d48)
+    abl rs_lmr=0 rs_mcp=0 rs_wr=0 rs_xd=0 rs_fut=0 rs_ext3=0
+#292 S 9,4 D 8,4 sdep 12 ddep 14 switch 14 | S sh 1346 deep 1341 | D sh 1270 deep 1510 Drank 1
+   its 1:4,7:1727 2:8,7:1728 3:9,4:1280 4:8,7:1295 5:8,7:1548 6:8,7:1318 7:8,4:1387 8:8,4:1301 9:8,4:1328 10:9,4:1175 11:9,4:1360 12:9,4:1346 13:9,4:1187 14:8,4:1650
+    S_tr refu 8,4 1:full(i0,r0,hm-1,t0d) 2:lmr(i4,r4,hm-1,t0)
+    D_tr refu 9,4 1:notvisited
+    D_xtr refu 9,4 1:full(i0,r0,hm-1,t0d) 2:full(i0,r0,hm20,t0d) 3:notvisited
+    abl rs_ext3=0
+#427 S 8,11 D 9,11 sdep 10 ddep 11 switch 11 | S sh -2797 deep -5159 | D sh -2848 deep -4183 Drank 21
+   its 1:2,2:-160 2:2,2:-840 3:7,10:-900 4:7,10:-1528 5:8,11:-1213 6:6,12:-1677 7:0,5:-1689 8:6,12:-1941 9:6,12:-2048 10:8,11:-2797 11:9,11:-3135
+    S_tr refu 7,7 1:lmr(i31,r12,hm-1,t0)
+    S_xtr refu 7,7 1:full(i0,r0,hm-1,t0fd) 2:forced 3:lmr(i42,r13,hm-1,t0)
+    D_tr refu 7,10 1:notvisited
+    D_xtr refu 7,10 1:full(i0,r0,hm-1,t0d) 2:lmr(i5,r7,hm9,t0d)
+    abl 
+#549 S 9,5 D 10,6 sdep 13 ddep 16 switch 14 | S sh 1052 deep 722 | D sh 824 deep 1154 Drank 0
+   its 1:10,6:2467 2:8,8:3132 3:8,8:3212 4:8,8:2948 5:8,8:2018 6:8,8:1289 7:8,8:860 8:8,8:891 9:8,8:745 10:10,6:941 11:10,6:935 12:10,6:885 13:9,5:1052 14:10,6:1293 15:10,6:857 16:10,6:1082
+    S_tr refu -1,-1 1:full(i4,r0,hm-1,t0f) 2:forced 3:forced 4:full(i0,r0,hm-1,t1d) 5:full(i6,r0,hm-1,t0f) 6:forced 7:full(i0,r0,hm-1,t0d) 8:full(i0,r0,hm-1,t0fd) 9:forced 10:forced 11:full(i0,r0,hm-1,t0) 12:end(d28)
+    S_xtr refu -1,-1 1:notvisited
+    D_tr refu 8,6 1:full(i0,r0,hm-1,t0d) 2:full(i0,r0,hm-1,t0d) 3:full(i0,r0,hm-1,t0d) 4:lmr(i7,r6,hm-1,t0)
+    abl rs_lmr=0 rs_mcp=0 rs_wr=0 rs_fut=0 rs_ext3=0
+#488 S 4,7 D 7,9 sdep 11 ddep 13 switch 12 | S sh -1133 deep -2868 | D sh -1265 deep -1232 Drank 0
+   its 1:7,9:-725 2:7,9:-799 3:7,9:-1084 4:7,9:-823 5:7,9:-252 6:7,9:-800 7:7,9:-679 8:7,9:-754 9:7,9:-759 10:7,9:-948 11:4,7:-1133 12:7,9:-531 13:7,9:-1047
+    S_tr refu -1,-1 1:full(i0,r0,hm-1,t1) 2:full(i0,r0,hm-1,t0d) 3:lmr(i8,r7,hm-1,t0d)
+    S_xtr refu -1,-1 1:notvisited
+    D_tr refu 9,11 1:full(i0,r0,hm-1,t0d) 2:lmr(i5,r3,hm-1,t0)
+    abl rs_lmr=0 rs_wr=0 rs_xd=0 rs_fut=0
+#591 S 2,14 D 2,9 sdep 13 ddep 15 switch None | S sh 3754 deep 4335 | D sh 3741 deep 4250 Drank 1
+   its 1:5,11:3963 2:5,11:3268 3:5,11:2155 4:2,10:2028 5:2,9:2752 6:2,9:2468 7:2,9:2626 8:2,9:3026 9:2,9:2783 10:2,14:3095 11:2,14:2978 12:2,14:3408 13:2,14:3754 14:2,14:4022 15:2,14:4392
+    S_tr refu 6,7 1:full(i0,r0,hm-1,t0fd) 2:forced 3:full(i1,r0,hm-1,t0fd) 4:forced 5:lmr(i69,r15,hm-1,t0d)
+    D_tr refu 6,7 1:full(i0,r0,hm-1,t0fd) 2:forced 3:notvisited
+    abl rs_xd=0
+#661 S 5,8 D 3,8 sdep 12 ddep 14 switch 13 | S sh -936 deep -1403 | D sh -937 deep -1287 Drank 1
+   its 1:4,4:276 2:5,8:-258 3:3,8:-249 4:3,8:-583 5:3,8:-713 6:7,9:-789 7:3,8:-770 8:5,8:81 9:5,8:142 10:5,8:-380 11:5,8:-858 12:5,8:-936 13:3,8:-1411 14:3,8:-981
+    S_tr refu None 1:forced 2:lmr(i7,r6,hm-1,t0d)
+    D_tr refu 4,9 1:full(i0,r0,hm-1,t1) 2:full(i0,r0,hm-1,t0fd) 3:forced 4:lmr(i7,r5,hm-1,t0d)
+    abl rs_lmr=0 rs_wr=0 rs_xd=0 rs_fut=0

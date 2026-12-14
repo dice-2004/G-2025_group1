@@ -9,6 +9,19 @@
 //   S5 履歴 (rs_hist: 主の履歴の加減と 1 手前への応手の履歴)、S6 PV の扱い (rs_iir / rs_aimp / rs_ttext)
 #define RSU 4
 
+#ifdef G2_TRACE
+// 読み筋の追跡 (15.43): G2_TRPATH="x,y x,y ..." (根の手から) の筋に沿った節点で、筋の次の手の扱い (順位・削り・刈り) を stderr に出す
+int tr_path[64], tr_len, tr_on[MAX_PLY + 4];
+#define TRP(...) fprintf(stderr, __VA_ARGS__)
+#define TR_HERE (ply <= tr_len && tr_on[ply])
+#define TR_ON1 tr_on[ply + 1]
+#define TR_NEXT(qq) (tr_on[ply + 1] = TR_HERE && ply < tr_len && (qq) == tr_path[ply])
+#else
+#define TR_HERE 0
+#define TR_ON1 0
+#define TR_NEXT(qq) ((void)0)
+#define TRP(...) ((void)0)
+#endif
 long rs_stat[16];   // 13 = 読み直しで alpha を超えた、14 = IB で 1 段深く、15 = IB で 1 段浅く。12 = 案 IF の ProbCut で切った節点。10 = 案 QN の null の読み、11 = 案 QN の延長。0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
 static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前の相手の手][この手] 応手の履歴
 static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
@@ -311,9 +324,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int me = board_side(b), op = opp_color(me);
     c->pvlen[ply] = 0;
     if (ply <= MAX_PLY) c->rll[ply] = 0;
+    if (TR_HERE) TRP("N it %d ply %d d %d a %d b %d pv %d cut %d ex %d\n", c->root_depth, ply, depth, alpha, beta, is_pv, cut, ply < MAX_PLY ? c->excl[ply] : -1);
     // 葉: 近くの四の静止探索 (相手の五は止めてから)
     if (depth <= 0 && !b->p4cnt[op][P4_FIVE]) {
         rs_stat[1]++;
+        if (TR_HERE) TRP("X leaf ply %d\n", ply);
         return ns_ql(c, alpha, beta, ply, RS_QL, 0, 0);
     }
     c->nodes++;
@@ -358,6 +373,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
         if (!probed) {
             board_move(b, q);
+            TR_NEXT(q);
             v = -rs_pvs(c, -beta, -alpha, depth - sp.rs_c5, ply + 1, is_pv, !cut && !is_pv);
             board_undo(b);
         }
@@ -381,8 +397,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         ttv = value_from_tt(e.value, ply);
         ttflag = e.flag;
         if (!is_pv && e.depth >= depth &&
-            (e.flag == TT_EXACT || (e.flag == TT_LOWER && ttv >= beta) || (e.flag == TT_UPPER && ttv <= alpha)))
+            (e.flag == TT_EXACT || (e.flag == TT_LOWER && ttv >= beta) || (e.flag == TT_UPPER && ttv <= alpha))) {
+            if (TR_HERE) TRP("X tt ply %d ed %d flag %d v %d\n", ply, e.depth, e.flag, ttv);
             return ttv;
+        }
         // 案 IM (16.74): 置換表の深さが 1 段足りなくても、値が beta より rs_ts 点以上上の下限 (か alpha より rs_ts 点以上下の上限) なら、
         // 1 段深く読んでも結論は変わらないとみてその値で返す (IB と同じく「値の大きさで深さの要り具合を決める」型。次の反復の読み直しを省く)
         if (sp.rs_ts && !is_pv && ply > 0 && e.depth >= depth - RSU && e.depth < depth && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN &&
@@ -432,6 +450,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int chain4 = ply >= 4 && c->natt[ply - 2] == 2 && c->natt[ply - 4] == 2;
         if (sp.rs_fut && !chain4 && eval - sp.rs_fut * (depth - RSU + (improving ? 0 : RSU / 2)) / RSU >= beta) {
             rs_stat[2]++;
+            if (TR_HERE) TRP("X fut ply %d eval %d\n", ply, eval);
             return eval;
         }
     }
@@ -737,6 +756,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int rd_fc = 3;
 #endif
     int quiet_tried[MAX_MOVES], nq = 0;
+#ifdef G2_TRACE
+    int tr_vis = 0;
+#endif
     int mr_done = 0, mr_k[8], mr_nk = 0;   // 案 IU: 残した手
 #ifdef G2_RDUMP
     rs_eb[eb_t][eb_d][1]++;
@@ -749,6 +771,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         } else pick_move(list, i, n);
         int q = list[i].pos;
         if (q == excl) continue;
+        TR_NEXT(q);
         int a4 = b->pat4[me][q], d4 = b->pat4[op][q];
         if (sp.rs_lp && ply + 1 <= MAX_PLY) c->rll[ply + 1] = 0;
         int four = a4 >= P4_BLOCK4, three = a4 >= P4_FLEX3 && a4 <= P4_FLEX3_2X;
@@ -801,6 +824,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     }
                 }
                 rs_stat[4] += n - w;
+#ifdef G2_TRACE
+                if (TR_HERE && ply < tr_len) {
+                    int was = 0, kept = 0;
+                    for (int j = i; j < n; j++) was |= list[j].pos == tr_path[ply];
+                    for (int j = i; j < w; j++) kept |= list[j].pos == tr_path[ply];
+                    if (was && !kept) TRP("P mcp ply %d d %d searched %d lim %d hm %d n %d\n", ply, depth, searched, mcp_lim, hm_lim < (1 << 30) ? hm_lim : -1, n);
+                }
+#endif
                 n = w;
                 i--;
                 continue;
@@ -1013,6 +1044,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
         // 削り r は nd が 1 手以上ある時だけ付くので、子が葉になるのは nd <= 0 の時だけ
+#ifdef G2_TRACE
+        if (tr_on[ply + 1]) TRP("M ply %d d %d i %d searched %d n %d r %d ext %d nd %d mcp %d hm %d f %d t %d df %d sv %d a %d best %d tt %d\n", ply, depth, i, searched, n, r, ext, nd,
+                                mcp_lim < (1 << 30) ? mcp_lim : -1, hm_lim < (1 << 30) ? hm_lim : -1, four, three, defend, list[i].value, alpha, best, q == ttmove);
+#endif
         int probe = 0, ev = 0;
         if (nd <= 0 && !RS_QL && !sp.no_leaf_probe && !g_eval_params.cont && a4 < P4_BLOCK4 && ply + 1 < MAX_PLY - 2 && b->nmoves + 1 < b->size * b->size) {
             BoardSums ls;
@@ -1120,6 +1155,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                         }
                         else if (v < best + sp.rs_xsm && (sp.rs_xd & 2) && nd - RSU > nd - r) nd2 -= RSU;
                     }
+                    if (TR_ON1) TRP("R ply %d v1 %d nd2 %d\n", ply, v, nd2);
                     v = -rs_pvs(c, -alpha - 1, -alpha, nd2, ply + 1, 0, !cut);
                     rs_stat[13] += v > alpha, rs_stat[14] += nd2 > nd, rs_stat[15] += nd2 < nd;
                     if (nd2 > nd && v <= alpha && !c->stop) { }   // 深く読んで落ちたらそれで確定
@@ -1152,6 +1188,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
         }
         if (c->stop) return 0;
+#ifdef G2_TRACE
+        if (tr_on[ply + 1]) TRP("V ply %d v %d a %d best %d\n", ply, v, alpha, best), tr_vis = 1;
+#endif
         searched++;
         if ((sp.rs_ia || sp.rs_le) && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) refu = c->cbest[ply + 1];   // 案 IA: 1 手目の反駁
         if (sp.rs_lp && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) {   // 案 LP: 1 手目の反駁の読み筋
@@ -1199,6 +1238,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (!four && nq < MAX_MOVES) quiet_tried[nq++] = q;
         if (gj_d >= 0 && gj_n < 16) gj_pos[gj_n] = q, gj_dir[gj_n] = gj_d, gj_kind[gj_n++] = a4;   // 案 GJ: 読んで切れなかった脅威
     }
+#ifdef G2_TRACE
+    if (TR_HERE && ply < tr_len && !tr_vis) TRP("U ply %d d %d best %d bm %d,%d searched %d n %d\n", ply, depth, best, bestmove >= 0 ? pos_x(bestmove) : -1, bestmove >= 0 ? pos_y(bestmove) : -1, searched, n);
+    if (TR_HERE) TRP("Z ply %d best %d bm %d,%d\n", ply, best, bestmove >= 0 ? pos_x(bestmove) : -1, bestmove >= 0 ? pos_y(bestmove) : -1);
+#endif
     if (searched == 0) {
         // 読める手がない (全部禁じ手か、受けがない)
         best = excl >= 0 ? alpha : op_threat ? -(SCORE_WIN - ply - 3) : sev;
