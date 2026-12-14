@@ -19,10 +19,10 @@ def rapfi_pv(moves, nodes, wrap='/home/user/diag/sw/rb5/pbrain-rapfi'):
     return ev,[cv(s) for s in pv] if pv else []
 if __name__=='__main__':
     from multiprocessing import Pool
-    L=[l.rstrip('\n').split('\t') for l in open('/home/user/diag/sw/wk1.txt')]
+    L=[l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip() and not l.startswith("#")]
     def w(r):
         mv=[tuple(map(int,x.split(','))) for x in r[0].split()]
         ev,pv=rapfi_pv(mv,1000000)
-        return r[2],r[0],ev,' '.join('%d,%d'%p for p in pv)
+        return r[2] if len(r)>2 else "",r[0],ev,' '.join('%d,%d'%p for p in pv)
     with Pool(4) as p:
         for x in p.map(w,L): print('\t'.join(map(str,x)),flush=True)
