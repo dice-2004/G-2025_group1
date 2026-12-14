@@ -15,3 +15,6 @@ Engine の pre_delay は 0.15 秒 (Rapfi は手を返した直後の要求で読
    を `RAPFI_SWAP`・`RAPFI_ABL` の組ごとに 100 万ノードで読み、詰みを返したか。`ablsum.py out.tsv` で基準 (abl 0) との対の差 (増えた・減った局面) と ±√(増+減) を出す。
 5. `sweep.py set.txt out.tsv "params" ...` (15.47): G2 の本体の探索だけ (vct_pct=0,ts_pct=0) を `NODES` (既定 400 万) で、G2_PARAMS (a=1,b=2 の書式、"" は既定) ごとに読み、詰みを見つけたか。
    `swsum.py out.tsv` で設定ごとの数と、既定との対の差 (増・減) と ±√(増+減)。
+6. `mecheck.py in.tsv out.tsv` (15.48): 相手 (詰ませる側) の手番の局面を G2 の本体の探索だけで読み、手番側の詰みを見つけるか (1 / 詰まされる −1 / 0)。`TAGS=me,def`、`NODES=250000,1000000,4000000`。
+   根が一本道 (block-five / only-move) なら、その手を打って続きを読む (check.py・sweep.py はこれをせず、一本道の局面を 0 と数えていた)。
+   `sw1val.py in.tsv out.tsv` (env NODES) は審判 sw1 で手番側から見た値。`playout.py` は攻め = G2、受け = sw1 で指し進め、五ができるか。
