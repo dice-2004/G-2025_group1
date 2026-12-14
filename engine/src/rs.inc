@@ -685,6 +685,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
              ttv > -SCORE_WIN_MIN && ttv < alpha - sp.rs_tq;   // hm_keep: 案 HM で打ち切るとき、自分の形がこれ以上 (pat4) の手も残す (0 = 四だけ)
     int opot = 0;   // 相手が三・四を作れる空点の数 (案 HD/HG/HK)
     if (sp.rs_mcpt || sp.rs_mcpk || sp.rs_qr) for (int k = P4_FLEX3; k <= P4_FLEX4; k++) opot += b->p4cnt[op][k];
+    // 案 MD (16.107): 勝負のついた節点だけ細く深く読む。手番側から見た静的評価の大きさが rs_dz 以上の節点 (攻めが決まりかけている・受けが崩れかけている) は、
+    // 手数の枝刈りを HA の手数 (rs_dzm ビット 1) にし、LMR の削りを rs_dzl % にする (ビット 2)。互角の節点の広い読みは今のまま。
+    // 長い詰み (21〜41 手) の証明は、受けの別の手の下の攻めを細く深く読めるかで決まる (16.106) が、全部の節点で細くすると 3 秒で負ける (HA、16.55)
+    int dzon = sp.rs_dz && ply > 0 && (sev >= sp.rs_dz || sev <= -sp.rs_dz);
+    if (dzon) rs_stat[12]++;
     if (sp.rs_mcp && ply > 0 && !(p1 & 1)) {
         mcp_lim = sp.rs_ma + sp.rs_mb * depth * depth / (RSU * RSU * 10);
         if (!improving) mcp_lim = mcp_lim * 2 / 3;
@@ -693,7 +698,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // 手数 = (3 + 残り手数^1.3) × rs_mcs/100、良くなっていない節点は半分。読んだ手がこの数 − 1 に達したら、四のほかは読まない
         // 案 HD: 局面の脅威の状態で手数を替える。相手が三・四を作れる空点 (pat4 が活三以上) が rs_mcpt 個以上ある節点 (受けの手が要る節点) は
         // 今までの広い手数のまま、少ない節点 (静かな節点) だけ HA の手数で強く刈る (0 = いつも HA)
-        if (sp.rs_mcpf == 1 && (!sp.rs_mcpt || opot < sp.rs_mcpt)) {
+        if ((sp.rs_mcpf == 1 || (dzon && (sp.rs_dzm & 1))) && (!sp.rs_mcpt || opot < sp.rs_mcpt)) {
             static const int16_t mc13[64] = {0, 4, 5, 7, 9, 11, 13, 15, 17, 20, 22, 25, 28, 31, 33, 36, 39, 42, 45, 48, 52, 55, 58, 61, 65, 68, 72, 75, 79, 82, 86, 89, 93, 97, 100, 104, 108, 112, 116, 120, 123, 127, 131, 135, 139, 143, 148, 152, 156, 160, 164, 168, 173, 177, 181, 186, 190, 194, 199, 203, 207, 212, 216, 221};   // 3 + i^1.3 (i = 0 は 0)
             int m = mc13[depth / RSU < 63 ? depth / RSU : 63] * sp.rs_mcs / 100;
             if (!improving) m /= 2;
@@ -948,6 +953,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (sp.rs_lmr && depth >= 2 * RSU && searched >= 1 + (ply == 0) && !(p1 & 2)) {
             float base = rs_lmr_tab[dp < 63 ? dp : 63][searched < 63 ? searched + 1 : 63];
             r = (int)(base * ((c->id & 1) && sp.rs_hlmr ? sp.rs_hlmr : sp.rs_lmr) * RSU / 200);   // 案 CH: 奇数番の補助スレッドは削りの強さ rs_hlmr
+            if (dzon && (sp.rs_dzm & 2)) r = r * sp.rs_dzl / 100;   // 案 MD
             if (ttpv) r -= RSU / 2 * sp.rs_rpv / 100;
             if (cut) r += RSU / 2 * sp.rs_rcut / 100;
             if (!improving) r += RSU / 4;
