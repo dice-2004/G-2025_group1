@@ -690,6 +690,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     // 長い詰み (21〜41 手) の証明は、受けの別の手の下の攻めを細く深く読めるかで決まる (16.106) が、全部の節点で細くすると 3 秒で負ける (HA、16.55)
     int dzon = sp.rs_dz && ply > 0 && (sev >= sp.rs_dz || sev <= -sp.rs_dz);
     if (dzon) rs_stat[12]++;
+    // 案 MG (16.110): 細い形 (HA の手数・四も手数で刈る) を根から rs_mep 手目より深い節点だけで使う。根に近い節点は今の広さで手を選び、
+    // 深いところの長い詰み (受けの別の手の下の攻め) だけ細く深く読む。rs_mepm ビット 1: PV の節点は広いまま
+    int nar = sp.rs_mep && ply >= sp.rs_mep && !((sp.rs_mepm & 1) && is_pv);
     if (sp.rs_mcp && ply > 0 && !(p1 & 1)) {
         mcp_lim = sp.rs_ma + sp.rs_mb * depth * depth / (RSU * RSU * 10);
         if (!improving) mcp_lim = mcp_lim * 2 / 3;
@@ -698,7 +701,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // 手数 = (3 + 残り手数^1.3) × rs_mcs/100、良くなっていない節点は半分。読んだ手がこの数 − 1 に達したら、四のほかは読まない
         // 案 HD: 局面の脅威の状態で手数を替える。相手が三・四を作れる空点 (pat4 が活三以上) が rs_mcpt 個以上ある節点 (受けの手が要る節点) は
         // 今までの広い手数のまま、少ない節点 (静かな節点) だけ HA の手数で強く刈る (0 = いつも HA)
-        if ((sp.rs_mcpf == 1 || (dzon && (sp.rs_dzm & 1))) && (!sp.rs_mcpt || opot < sp.rs_mcpt)) {
+        if ((sp.rs_mcpf == 1 || nar || (dzon && (sp.rs_dzm & 1))) && (!sp.rs_mcpt || opot < sp.rs_mcpt)) {
             static const int16_t mc13[64] = {0, 4, 5, 7, 9, 11, 13, 15, 17, 20, 22, 25, 28, 31, 33, 36, 39, 42, 45, 48, 52, 55, 58, 61, 65, 68, 72, 75, 79, 82, 86, 89, 93, 97, 100, 104, 108, 112, 116, 120, 123, 127, 131, 135, 139, 143, 148, 152, 156, 160, 164, 168, 173, 177, 181, 186, 190, 194, 199, 203, 207, 212, 216, 221};   // 3 + i^1.3 (i = 0 は 0)
             int m = mc13[depth / RSU < 63 ? depth / RSU : 63] * sp.rs_mcs / 100;
             if (!improving) m /= 2;
@@ -813,7 +816,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // S3: 手数の枝刈り (勝ち筋が残っている間だけ。四は残す)
         int mr_kept = 0;
         for (int k = 0; k < mr_nk; k++) mr_kept |= mr_k[k] == q;
-        if (searched > 0 && best > -SCORE_WIN_MIN && (!four || sp.rs_mcx) && !mr_kept && !(l2 && (sp.rs_l2m & 1)) && !(sp.rs_mcdk && d4 >= sp.rs_mcdk) && !(hm_keep && a4 >= hm_keep)) {
+        if (searched > 0 && best > -SCORE_WIN_MIN && (!four || sp.rs_mcx || nar) && !mr_kept && !(l2 && (sp.rs_l2m & 1)) && !(sp.rs_mcdk && d4 >= sp.rs_mcdk) && !(hm_keep && a4 >= hm_keep)) {
             if (searched >= mcp_lim && sp.rs_l2 && (sp.rs_l2m & 1)) { rs_stat[4]++; continue; }   // 案 EV: 後ろの VCF の脅しを残すため 1 手ずつ見る
             if (searched >= mcp_lim) {
                 // ここから先の四でない手はすべて読まない (searched と best は減らない)。残りを四だけに詰めて、
@@ -824,7 +827,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     int qj = list[j].pos;
                     int kept = 0;
                     for (int k = 0; k < mr_nk; k++) kept |= mr_k[k] == qj;
-                    if (kept || (b->pat4[me][qj] >= P4_BLOCK4 && !sp.rs_mcx) || (sp.rs_mcdk && b->pat4[op][qj] >= sp.rs_mcdk) || (hm_keep && b->pat4[me][qj] >= hm_keep)) { list[w++] = list[j]; continue; }   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
+                    if (kept || (b->pat4[me][qj] >= P4_BLOCK4 && !sp.rs_mcx && !nar) || (sp.rs_mcdk && b->pat4[op][qj] >= sp.rs_mcdk) || (hm_keep && b->pat4[me][qj] >= hm_keep)) { list[w++] = list[j]; continue; }   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
                     // 案 IU (16.82): 手数で切る手でも、打った後の静的評価が alpha + rs_mr より上 (意外に良さそう) なら、rs_mrn 手まで残して読む
                     if (mr_on && mr_left > 0 && !(restricted(b, me) && board_is_forbidden(b, qj))) {
                         BoardSums ls;
