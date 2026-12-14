@@ -6,12 +6,14 @@ from multiprocessing import Pool
 TR = os.environ.get("TR", "/home/user/work/bin/g2t-trace")   # make trace の build/g2-test-trace
 NS, ND, MS = int(os.environ.get("NS", 30000)), int(os.environ.get("ND", 1000000)), int(os.environ.get("MS", 5000))
 
-def run(moves, nodes, path=None, params=None, verbose=False):
+CB, CP = os.environ.get("CHILD_BIN"), os.environ.get("CHILD_PARAMS")   # 15.51: 手の後の読み筋を別のバイナリ・設定 (ME の形など) で作る
+
+def run(moves, nodes, path=None, params=None, verbose=False, binary=None):
     env = dict(os.environ, G2_NODES=str(nodes))
     if path: env['G2_TRPATH'] = ' '.join(path)
     if params: env['G2_PARAMS'] = params
     if verbose: env['G2_VERBOSE'] = '1'
-    p = subprocess.run([TR, 'timed', 'renju', str(MS), '1'], input=moves + '\n', capture_output=True, text=True, env=env)
+    p = subprocess.run([binary or TR, 'timed', 'renju', str(MS), '1'], input=moves + '\n', capture_output=True, text=True, env=env)
     return p.stdout.strip(), p.stderr
 
 def iters(err):
@@ -25,7 +27,7 @@ def child(moves, mv):
     # 手 mv を打った後を深く読む: (手番側から見た mv の値, 読み筋)。受けが一つしかない局面 (五を止める等) は打ち進める
     seq = moves + ' ' + mv; forced = []; sign = -1
     for _ in range(12):
-        o, e = run(seq, ND, verbose=True)
+        o, e = run(seq, ND, verbose=True, binary=CB, params=CP)
         t = o.split()
         if len(t) >= 6 and t[3] == '0' and t[5] in ('block-five', 'only-move') and t[0] != '-1,-1':
             forced.append(t[0]); seq += ' ' + t[0]; sign = -sign; continue
