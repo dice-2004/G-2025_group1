@@ -1,0 +1,30 @@
+207 29474 S_fall lmr_defend_HN 7 5 10 0 2 ['rs_lmr', 'rs_mcp', 'rs_wr', 'rs_xd', 'rs_fut']
+427 1010 S_fall lmr_quiet 1 31 12 21 1 []
+102 453 mate lmr_defend 9 11 5 4 1 []
+488 230 S_fall lmr_defend 3 8 7 0 1 ['rs_lmr', 'rs_wr', 'rs_xd', 'rs_fut']
+5 174 D_rise lmr_defend 2 3 7 18 2 []
+549 158 D_rise lmr_quiet 4 7 6 0 1 ['rs_lmr', 'rs_mcp', 'rs_wr', 'rs_fut', 'rs_ext3']
+256 142 D_rise lmr_defend 2 3 6 2 2 ['rs_mcp', 'rs_wr', 'rs_xd', 'rs_fut']
+150 111 D_rise tt 5 None None 1 1 ['rs_fut', 'rs_ext3']
+245 72 D_rise tt 4 None None 1 2 ['rs_wr']
+116 29 S_fall lmr_quiet 2 6 7 34 1 ['rs_fut']
+314 4 mate end 1 None None 0 -13 ['rs_lmr', 'rs_mcp', 'rs_wr', 'rs_xd', 'rs_fut', 'rs_ext3']
+110 -23 S_fall notvisited 1 None None 0 2 ['rs_lmr', 'rs_mcp', 'rs_wr', 'rs_xd']
+292 -25 D_rise notvisited 3 None None 1 2 ['rs_ext3']
+661 -34 S_fall lmr_defend 2 7 6 1 1 ['rs_lmr', 'rs_wr', 'rs_xd', 'rs_fut']
+225 -37 S_fall lmr_defend 1 8 9 2 -13 []
+591 -46 D_rise notvisited 3 None None 1 -13 ['rs_xd']
+
+('big', 'D_rise', 'lmr_defend') 2
+('big', 'D_rise', 'lmr_quiet') 1
+('big', 'D_rise', 'tt') 1
+('big', 'S_fall', 'lmr_defend') 1
+('big', 'S_fall', 'lmr_defend_HN') 1
+('big', 'S_fall', 'lmr_quiet') 1
+('big', 'mate', 'lmr_defend') 1
+('small', 'D_rise', 'notvisited') 2
+('small', 'D_rise', 'tt') 1
+('small', 'S_fall', 'lmr_defend') 2
+('small', 'S_fall', 'lmr_quiet') 1
+('small', 'S_fall', 'notvisited') 1
+('small', 'mate', 'end') 1

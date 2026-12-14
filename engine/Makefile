@@ -28,6 +28,13 @@ $(BUILD)/g2-test-rdump: $(CORE) tests/g2_test.c $(HDRS)
 
 rdump: $(BUILD)/g2-test-rdump
 
+# 読み筋の追跡 (G2_TRPATH="x,y ..." の筋に沿った節点で、筋の手の順位・削り・刈りを標準エラーに出す。15.43)
+$(BUILD)/g2-test-trace: $(CORE) tests/g2_test.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -DG2_TRACE $(CORE) tests/g2_test.c -o $@
+
+trace: $(BUILD)/g2-test-trace
+
 $(BUILD)/g2-test: $(CORE) tests/g2_test.c $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(CORE) tests/g2_test.c -o $@
@@ -51,4 +58,4 @@ test: all
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test clean tstat
+.PHONY: trace all test clean tstat

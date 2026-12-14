@@ -2319,6 +2319,10 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
                 long rd_n0 = c->nodes; int rd_a = alpha;
 #endif
                 board_move(b, p);
+#ifdef G2_TRACE
+                tr_on[1] = tr_len > 0 && p == tr_path[0] && c->id == 0;
+                if (tr_on[1]) fprintf(stderr, "RT it %d i %d searched %d a %d b %d\n", depth, i, searched, alpha, beta);
+#endif
                 if (sp.rs) {
                     // 案 IW (16.84): 根の四は rs_r4x/4 段深く読む (四と止めで 2 手使う分、四の後ろが浅くなり四が不利に見えるのを補う)
                     int rdep = (depth - 1) * RSU + (sp.rs_r4x && p4own >= P4_BLOCK4 ? sp.rs_r4x : 0);
@@ -2374,6 +2378,9 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
                     if (v > alpha && v < beta && !c->stop) v = -pvs(c, -beta, -alpha, depth - 1, 1, 1);
                 }
                 board_undo(b);
+#ifdef G2_TRACE
+                if (tr_len > 0 && p == tr_path[0] && c->id == 0) fprintf(stderr, "RV it %d v %d a %d\n", depth, v, alpha), tr_on[1] = 0;
+#endif
 #ifdef G2_RDUMP
                 // 根の手ごとの読み (make rdump。主スレッドだけ): 深さ 何番目 手 値 ノード数 alpha を超えたか
                 if (c->id == 0) fprintf(stderr, "RD %d %d %d,%d %d %ld %d%s\n", depth, searched + 1, pos_x(p), pos_y(p), v, c->nodes - rd_n0, v > rd_a || searched == 0, c->stop ? " stop" : "");
@@ -3462,6 +3469,15 @@ void search_ponder_stop(void) {
 // 長い持ち時間 (1 手の上限が long_ms 以上) では、深い所の静かな手を大きく削る設定にする。
 // 3 秒 対 rapfi-n1m では 4 回とも既定より上 (22.5% 対 18.6%)、1 秒では差なし、300ms では悪い (2026-12-02、THINKING_LOG 10.5)
 void search_root(Board *b, const SearchLimits *lim, SearchResult *res) {
+#ifdef G2_TRACE
+    {
+        const char *tp = getenv("G2_TRPATH");
+        tr_len = 0;
+        memset(tr_on, 0, sizeof tr_on);
+        int x, y, k;
+        while (tp && tr_len < 64 && sscanf(tp, " %d,%d%n", &x, &y, &k) == 2) tr_path[tr_len++] = to_pos(x, y), tp += k;
+    }
+#endif
     int on = sp.long_ms > 0 && lim->hard_ms >= sp.long_ms;
     int pc = sp.probcut, tf = sp.tfut, ll = sp.lmr_log;
     if (on) {
