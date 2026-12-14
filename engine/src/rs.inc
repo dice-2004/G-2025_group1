@@ -813,7 +813,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // S3: 手数の枝刈り (勝ち筋が残っている間だけ。四は残す)
         int mr_kept = 0;
         for (int k = 0; k < mr_nk; k++) mr_kept |= mr_k[k] == q;
-        if (searched > 0 && best > -SCORE_WIN_MIN && !four && !mr_kept && !(l2 && (sp.rs_l2m & 1)) && !(sp.rs_mcdk && d4 >= sp.rs_mcdk) && !(hm_keep && a4 >= hm_keep)) {
+        if (searched > 0 && best > -SCORE_WIN_MIN && (!four || sp.rs_mcx) && !mr_kept && !(l2 && (sp.rs_l2m & 1)) && !(sp.rs_mcdk && d4 >= sp.rs_mcdk) && !(hm_keep && a4 >= hm_keep)) {
             if (searched >= mcp_lim && sp.rs_l2 && (sp.rs_l2m & 1)) { rs_stat[4]++; continue; }   // 案 EV: 後ろの VCF の脅しを残すため 1 手ずつ見る
             if (searched >= mcp_lim) {
                 // ここから先の四でない手はすべて読まない (searched と best は減らない)。残りを四だけに詰めて、
@@ -824,7 +824,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     int qj = list[j].pos;
                     int kept = 0;
                     for (int k = 0; k < mr_nk; k++) kept |= mr_k[k] == qj;
-                    if (kept || b->pat4[me][qj] >= P4_BLOCK4 || (sp.rs_mcdk && b->pat4[op][qj] >= sp.rs_mcdk) || (hm_keep && b->pat4[me][qj] >= hm_keep)) { list[w++] = list[j]; continue; }   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
+                    if (kept || (b->pat4[me][qj] >= P4_BLOCK4 && !sp.rs_mcx) || (sp.rs_mcdk && b->pat4[op][qj] >= sp.rs_mcdk) || (hm_keep && b->pat4[me][qj] >= hm_keep)) { list[w++] = list[j]; continue; }   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
                     // 案 IU (16.82): 手数で切る手でも、打った後の静的評価が alpha + rs_mr より上 (意外に良さそう) なら、rs_mrn 手まで残して読む
                     if (mr_on && mr_left > 0 && !(restricted(b, me) && board_is_forbidden(b, qj))) {
                         BoardSums ls;
@@ -1030,6 +1030,25 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
             if (dom) r += sp.rs_domr;
             if (sp.rs_lmrd && !four && depth > sp.rs_lmrdd * RSU) r += (depth - sp.rs_lmrdd * RSU) * sp.rs_lmrd / 100;   // 超えた 1 手ごとに rs_lmrd % 手
+            if (sp.rs_rl) {
+                // 案 ME (16.108): Rapfi 型の削りの式 (考え方だけ借り、ここで書き直した)。項ごとの効き目は Rapfi の側で確かめた
+                // (Rapfi の削りを G2 の式に替えると wk2 の長い詰み 56 → 30: 四・三を削らない −9、基本の強さ −7、遠い受けの手 −6、根の alpha を上げない節点 −4)
+                float rf = 0.69f * rs_lmr_tab[dp < 63 ? dp : 63][searched < 63 ? searched + 1 : 63];   // 基本 (自然対数の積 × 0.69)
+                if (is_pv) rf = rf > 1.0f ? rf - 1.0f : 0.0f;                                           // PV は 1 段少なく
+                else if (!improving && rf > 1.0f) rf += 1.0f;                                         // 良くなっていない節点は 1 段多く
+                if (ttpv) rf -= 0.71f;
+                if ((ply & 1) && best >= -c->ralpha) rf += 0.99f;   // 根の相手の手番で、もう根の alpha を下回らせる手が見つかっている
+                if (cut && !(!op_threat && ply < MAX_PLY && (q == c->killer[ply][0] || q == c->killer[ply][1]) && a4 < P4_FLEX3)) rf += 1.8f;
+                if (op_threat && d4 < P4_BLOCK4) {   // 相手の活三があるのに受けにならない手: 相手・自分の直前の手から遠いほど多く削る
+                    if (prev >= 0 && cheb_dist(q, prev) > 4) rf += 2.07f;
+                    if (lastown >= 0 && cheb_dist(q, lastown) > 4) rf += 0.93f;
+                }
+                if (!op_threat && ply >= 2 && c->natt[ply - 2] && (a4 >= P4_FLEX3 || (lastown >= 0 && cheb_dist(q, lastown) <= 4 && a4 >= P4_FLEX2_2X))) rf -= 0.41f;   // 攻めの続き
+                int rq = (int)(rf * RSU);
+                if (sp.rs_rh) rq -= c->history[me][q] / sp.rs_rh;
+                if ((sp.rs_rlm & 1) && searched >= hm_lim && !four) rq += sp.rs_wr;   // HN も残す (ビット 1)
+                r = rq;
+            }
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;
