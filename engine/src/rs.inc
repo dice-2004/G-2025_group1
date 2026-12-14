@@ -547,11 +547,18 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
         }
     }
+    // 案 MC (16.105): 相手に (禁じ手でない) 四三の点があり活三がない節点では、四三の点とその点を通る三・四の線の上の空点 (受け) と自分の四だけを生成する
+    // (Rapfi の受けの手の生成と同じ考え。案 AF (10.15) は古い pvs で試したもので、rs では効いていなかった)。延長・削りは普通の節点のまま
+    int b43 = 0;
+    if (sp.rs_b43 && !tzon && !op_threat && excl < 0 && ply > 0 && depth >= sp.rs_b43d * RSU && b->p4cnt[op][P4_BLOCK4_FLEX3] > 0 &&
+        b4f3_mark(c, b, op))
+        tzon = b43 = 1, rs_stat[12]++;
     int prev = b->nmoves >= 1 ? b->moves[b->nmoves - 1] : -1;
     int lastown0 = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     // 速さ: 既定の設定では手の生成と履歴の点を 1 回の繰り返しで (rs_gen_fast)。top = 最初に読む手の番号 (-1 = pick_move で選ぶ)
     int top = -1, fast = rs_fast_on && b->nmoves >= 2 && !tzon;   // 案 EX の節点 (tzon) は前の作りで生成
     int n = fast ? rs_gen_fast(c, list, me, op, op_threat, ttmove, ply, prev, lastown0, &top) : gen_moves(c, list, me, op, op_threat, ttmove, ply, 0, tzon);
+    if (b43) tzon = 0;   // 案 MC: 生成だけ絞る
     if (!fast && sp.rs_hist && prev >= 0) {
         // S5: 1 手前の相手の手への応手の履歴を並べ方に足す
         const int16_t *cm = rs_cmh[RS_SHC][prev];
