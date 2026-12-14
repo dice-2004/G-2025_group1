@@ -18,3 +18,5 @@ Engine の pre_delay は 0.15 秒 (Rapfi は手を返した直後の要求で読
 6. `mecheck.py in.tsv out.tsv` (15.48): 相手 (詰ませる側) の手番の局面を G2 の本体の探索だけで読み、手番側の詰みを見つけるか (1 / 詰まされる −1 / 0)。`TAGS=me,def`、`NODES=250000,1000000,4000000`。
    根が一本道 (block-five / only-move) なら、その手を打って続きを読む (check.py・sweep.py はこれをせず、一本道の局面を 0 と数えていた)。
    `sw1val.py in.tsv out.tsv` (env NODES) は審判 sw1 で手番側から見た値。`playout.py` は攻め = G2、受け = sw1 で指し進め、五ができるか。
+7. `back.py in.tsv out.jsonl` (15.49): wk2 の行の棋譜を G2 の手番ごとにさかのぼり、「まだ負けていない」(sw1 200 万で詰まされない、かつ審判の手の後を ME 400 万で読んで相手の詰みがない) 最後の手番を探し、G2 の手と審判の手を形で分類する。
+   G2 が審判と同じ手を打っていたら、さらにさかのぼる。`g2pick.py back.jsonl out.tsv` はその局面で G2 が 100 万・400 万・1600 万で選ぶ手。結果の局面集は `docs/benchmarks/longmate_2026-12-14/wk3/wk3.txt`。
