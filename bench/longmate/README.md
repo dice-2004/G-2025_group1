@@ -11,3 +11,5 @@ Engine の pre_delay は 0.15 秒 (Rapfi は手を返した直後の要求で読
    g2_1m/g2_4m = G2 (g2-test timed、G2_NODES、根の詰め探索込み。持ち時間 3000 ms = 3 秒の対局と同じ)、
    g2rs_1m/g2rs_4m = 根の詰め探索なし (vct_pct=0,ts_pct=0、本体の探索だけ)、sw1_1m = 審判の Rapfi 100 万ノード。
    `G2TEST` に g2-test、`RAPFI_SW1` に Rapfi のあるディレクトリを渡す。
+4. `abl.py set.txt out.tsv swap:abl ...` (15.46): Rapfi (`bench/rapfi_g2swap.patch` と `bench/rapfi_ablation.patch` を当てたローカルのビルド、`RAPFI_ABLDIR`)
+   を `RAPFI_SWAP`・`RAPFI_ABL` の組ごとに 100 万ノードで読み、詰みを返したか。`ablsum.py out.tsv` で基準 (abl 0) との対の差 (増えた・減った局面) と ±√(増+減) を出す。
