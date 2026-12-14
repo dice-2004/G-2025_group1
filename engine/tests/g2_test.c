@@ -591,6 +591,49 @@ static int census(Rule rule) {
     return 0;
 }
 
+// 診断 (16.104): 黒の禁じ手で受けられない白の四の点 (白が打つと四になり、五の点がすべて黒の禁じ手) を数える
+static int fbcensus(Rule rule) {
+    static Board b;
+    char line[8192];
+    pattern_init(&rule);
+    int row = -1;
+    while (fgets(line, sizeof line, stdin)) {
+        row++;
+        char *tab = strchr(line, '\t');
+        if (tab) *tab = 0;
+        board_init(&b, 15, &rule);
+        char *s = line;
+        int x, y, k;
+        while (sscanf(s, " %d,%d%n", &x, &y, &k) == 2) { board_move(&b, to_pos(x, y)); s += k; }
+        int nf = 0, h4 = 0, h3 = 0, w4 = 0;
+        for (int q = 0; q < NCELL; q++) {
+            if (b.cell[q] != EMPTY || !b.near[q]) continue;
+            if (board_is_forbidden(&b, q)) nf++;
+        }
+        for (int r = 0; r < NCELL; r++) {
+            if (b.cell[r] != EMPTY || !b.near[r]) continue;
+            int p = b.pat4[WHITE][r];
+            if (p < P4_BLOCK4 || p == P4_FIVE || p == P4_FLEX4) continue;
+            w4++;
+            board_move_color(&b, r, WHITE);
+            int nfive = 0, nok = 0;
+            for (int d = 0; d < 4; d++)
+                for (int t = -4; t <= 4; t++) {
+                    int q = r + t * DIR_OFFSET[d];
+                    if (!t || q < 0 || q >= NCELL || b.cell[q] != EMPTY) continue;
+                    if (b.pat4[WHITE][q] != P4_FIVE) continue;
+                    nfive++;
+                    if (!board_is_forbidden(&b, q)) nok++;
+                }
+            board_undo(&b);
+            if (nfive && !nok) h4++;
+        }
+        printf("%d %d %d %d %d %d\n", row, b.nmoves, board_side(&b) == BLACK, nf, w4, h4);
+        (void)h3;
+    }
+    return 0;
+}
+
 static int timed(Rule rule, int ms, int threads) {
     static Board b;
     char line[8192];
@@ -751,6 +794,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "moverank")) return moverank(rule);
     if (!strcmp(argv[1], "polfeat")) return polfeat(rule);
     if (!strcmp(argv[1], "census")) return census(rule);
+    if (!strcmp(argv[1], "fbcensus")) return fbcensus(rule);
     if (!strcmp(argv[1], "subfeat")) return subfeat(rule);
     if (!strcmp(argv[1], "timed")) return timed(rule, argc > 3 ? atoi(argv[3]) : 1000, argc > 4 ? atoi(argv[4]) : 1);
     if (!strcmp(argv[1], "msdump")) return msdump(rule);
