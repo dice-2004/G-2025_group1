@@ -692,7 +692,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (dzon) rs_stat[12]++;
     // 案 MG (16.110): 細い形 (HA の手数・四も手数で刈る) を根から rs_mep 手目より深い節点だけで使う。根に近い節点は今の広さで手を選び、
     // 深いところの長い詰み (受けの別の手の下の攻め) だけ細く深く読む。rs_mepm ビット 1: PV の節点は広いまま
-    int nar = sp.rs_mep && ply >= sp.rs_mep && !((sp.rs_mepm & 1) && is_pv);
+    // rs_mepc: 根の手番の色で使い分ける (ビット 1: 根が黒のとき、2: 根が白のとき、0 = 両方)。3 秒で黒番だけ 3 回続けて +14 前後、白番は −13〜+3.5 (16.110)
+    int nar = sp.rs_mep && ply >= sp.rs_mep && !((sp.rs_mepm & 1) && is_pv) &&
+              (!sp.rs_mepc || (sp.rs_mepc & (((ply & 1) ? op : me) == BLACK ? 1 : 2)));
     if (sp.rs_mcp && ply > 0 && !(p1 & 1)) {
         mcp_lim = sp.rs_ma + sp.rs_mb * depth * depth / (RSU * RSU * 10);
         if (!improving) mcp_lim = mcp_lim * 2 / 3;
