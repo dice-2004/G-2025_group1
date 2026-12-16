@@ -1039,7 +1039,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
             if (dom) r += sp.rs_domr;
             if (sp.rs_lmrd && !four && depth > sp.rs_lmrdd * RSU) r += (depth - sp.rs_lmrdd * RSU) * sp.rs_lmrd / 100;   // 超えた 1 手ごとに rs_lmrd % 手
-            if (sp.rs_rl) {
+            // 案 MK (16.113): rs_mepm ビット 8: MG の細い節点 (nar) では Rapfi 型の削りの式も使う (ME の 3 つの部品を深いところだけで)
+            if (sp.rs_rl || (nar && (sp.rs_mepm & 8))) {
                 // 案 ME (16.108): Rapfi 型の削りの式 (考え方だけ借り、ここで書き直した)。項ごとの効き目は Rapfi の側で確かめた
                 // (Rapfi の削りを G2 の式に替えると wk2 の長い詰み 56 → 30: 四・三を削らない −9、基本の強さ −7、遠い受けの手 −6、根の alpha を上げない節点 −4)
                 float rf = 0.69f * rs_lmr_tab[dp < 63 ? dp : 63][searched < 63 ? searched + 1 : 63];   // 基本 (自然対数の積 × 0.69)
