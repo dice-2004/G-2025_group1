@@ -684,7 +684,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int hq = sp.rs_tq && !is_pv && tthit && ttflag == TT_UPPER && e.depth < depth && e.depth >= depth - sp.rs_wd &&
              ttv > -SCORE_WIN_MIN && ttv < alpha - sp.rs_tq;   // hm_keep: 案 HM で打ち切るとき、自分の形がこれ以上 (pat4) の手も残す (0 = 四だけ)
     int opot = 0;   // 相手が三・四を作れる空点の数 (案 HD/HG/HK)
-    if (sp.rs_mcpt || sp.rs_mcpk || sp.rs_qr) for (int k = P4_FLEX3; k <= P4_FLEX4; k++) opot += b->p4cnt[op][k];
+    if (sp.rs_mcpt || sp.rs_mcpk || sp.rs_qr || sp.rs_mepg) for (int k = P4_FLEX3; k <= P4_FLEX4; k++) opot += b->p4cnt[op][k];
     // 案 MD (16.107): 勝負のついた節点だけ細く深く読む。手番側から見た静的評価の大きさが rs_dz 以上の節点 (攻めが決まりかけている・受けが崩れかけている) は、
     // 手数の枝刈りを HA の手数 (rs_dzm ビット 1) にし、LMR の削りを rs_dzl % にする (ビット 2)。互角の節点の広い読みは今のまま。
     // 長い詰み (21〜41 手) の証明は、受けの別の手の下の攻めを細く深く読めるかで決まる (16.106) が、全部の節点で細くすると 3 秒で負ける (HA、16.55)
@@ -714,7 +714,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             int m = mc13[depth / RSU < 63 ? depth / RSU : 63] * sp.rs_mcs / 100;
             if (!improving) m /= 2;
             // 案 HG: HD の連続版。相手の三・四の点 1 個ごとに手数を rs_mcpk/10 手足す (今の 2 乗の手数を超えない)
-            if (sp.rs_mcpk) { m += sp.rs_mcpk * opot / 10; if (m > mcp_lim + 1) m = mcp_lim + 1; }
+            // 案 MN (16.116): 根が白のときの MG の細い節点では HG の幅 (rs_mepg) を使う (白番は受けの手を残したい、16.111/16.112)
+            int mk = (nar && sp.rs_mepg && ((ply & 1) ? op : me) == WHITE) ? sp.rs_mepg : sp.rs_mcpk;
+            if (mk) { m += mk * opot / 10; if (m > mcp_lim + 1) m = mcp_lim + 1; }
             mcp_lim = m - 1 < 1 ? 1 : m - 1;
         }
         // 案 HM (16.56): 幅の記憶。前の反復でこの局面が all 節点だったとき、alpha より rs_wm 点以内まで届いた手 (惜しかった手) が
