@@ -1008,6 +1008,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 静かな節点だけ Rapfi の形 (狭く・深く削る) にして、受けの要る節点は今の形のまま残す
             if (sp.rs_qr && opot < sp.rs_qrt && !four) r += sp.rs_qr;
             if (searched >= hm_lim && !four) r += sp.rs_wr;   // 案 HN
+            // 案 MR (16.122): 根の側が押されている (根の alpha が -rs_dft より下) とき、根に近い (rs_dfp 手目まで) 相手の節点 (ビット 1 で相手の節点だけ) で、
+            // 後ろに並ぶ静かな手の削りを rs_dfr/4 段減らす (ビット 2: HN の 1 段も外す)。決め手の局面の Rapfi の反駁は、並べ方の後ろにある静かな手 (16.121)
+            if (sp.rs_dfr && !four && ply <= sp.rs_dfp && (!(sp.rs_dfm & 1) || (ply & 1)) && c->ralpha < -sp.rs_dft && c->ralpha > -SCORE_WIN_MIN) {
+                r -= sp.rs_dfr;
+                if ((sp.rs_dfm & 2) && searched >= hm_lim) r -= sp.rs_wr;
+                rs_stat[12]++;
+            }
             // 案 IA (16.64): 1 手目が alpha を超えなかった節点では、その反駁の手 (相手の最善の応手) を止められない静かな手も、たぶん同じ応手で負ける。
             // 反駁の点と同じ線 (縦横斜め) の 4 マス以内に入らない静かな手 (四・三・受けでない) を rs_ia/4 段多く削る
             if (sp.rs_ia && refu >= 0 && !is_pv && !four && !three && !defend && q != refu) {
