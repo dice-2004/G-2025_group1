@@ -29,7 +29,48 @@ static int16_t rs_rcm[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rcm: 位�
 static uint8_t rs_nmp[MAX_THREADS][MAX_PLY + 2];
 #ifdef G2_RDUMP
 double rs_eb[3][32][6];
-double rs_hn[32][6];   // 診断 (16.58): all 節点 x 残りの深さ: 回した数・置換表あり・HN あり・読んだ手・HN の順位より後ろの手・置換表の深さの差の和   // 診断 (16.55): [PV/cut/all][残りの深さ][入った・手の回しに来た・読んだ手・最初の読みの深さの減り (手)・beta 切り・1 手目で切り]
+double rs_hn[32][6];
+// 診断 (16.131、木の形の比較): 根からの実際の手数ごと [SH_P] と、Knuth-Moore の種類 (PV/cut/all) x 手数の帯ごと [3][6] の数。
+// rs_sh[p]: 0 入った (葉でない) 1 葉 (残り 0 で静止探索へ、または打たずに評価) 2 置換表で切れた 3 手を読まずに刈った (見切り・razoring・null move・ProbCut)
+//   4 手を回した 5 読んだ手 6 beta 切り 7 alpha 以下 8 削った読み 9 削った読みの読み直し 10 PV の全幅の読み直し
+//   11 同じ回 (根の窓 1 回) で既に入った局面 12 前の回に入った局面 13 1 手目で beta 切り 14 beta 切りまでに読んだ手の和 17 相手の五の点を止めるだけの節点
+//   18 入ってすぐ手番側の勝ち (親が相手の活三を止めなかった) 19 相手に活三がある節点で手を回した 20 その節点で読んだ手 21 その節点が alpha 以下
+// rs_km[種類][帯]: 0 入った 1 置換表で切れた 2 刈った 3 手を回した 4 beta 切り 5 alpha 以下 6 読んだ手
+#define SH_P 48
+double rs_sh[SH_P][24], rs_km[3][6][8];
+int rs_kmt[MAX_PLY + 4];
+// 子の終わり方 (16.131): sh_ek[ply] = 1 置換表 2 刈り 3 相手の五を止めるだけ 4 入ってすぐ終わり (手番側の勝ちなど) 5 beta 切り 6 alpha 以下 7 正確な値 8 葉。
+// rs_ek[相手の活三あり][親の結果 0 alpha 以下 1 beta 切り][子の終わり方]: 読んだ子の数
+uint8_t sh_ek[MAX_PLY + 4];
+double rs_ek[2][2][9];
+#define SH_TB (1 << 22)
+static uint64_t *sh_key;
+static uint16_t *sh_st;
+static uint16_t sh_pass = 1;
+long sh_ps_nodes[256];
+int sh_ps_depth[256], sh_np;
+static inline int sh_band(int p) { return p <= 2 ? 0 : p <= 4 ? 1 : p <= 6 ? 2 : p <= 8 ? 3 : p <= 12 ? 4 : 5; }
+static void sh_visit(uint64_t k, int p) {
+    if (!sh_key) sh_key = calloc(SH_TB, sizeof(uint64_t)), sh_st = calloc(SH_TB, sizeof(uint16_t));
+    uint64_t h = (k ^ (k >> 29)) & (SH_TB - 1);
+    for (int g = 0; g < SH_TB; g++, h = (h + 1) & (SH_TB - 1)) {
+        if (!sh_st[h]) { sh_key[h] = k, sh_st[h] = sh_pass; return; }
+        if (sh_key[h] == k) {
+            if (sh_st[h] == sh_pass) rs_sh[p][11]++;
+            else rs_sh[p][12]++, sh_st[h] = sh_pass;
+            return;
+        }
+    }
+}
+void rs_sh_newpass(int depth, long nodes) { sh_pass++; if (sh_np < 256) sh_ps_depth[sh_np] = depth, sh_ps_nodes[sh_np++] = nodes; }
+void rs_sh_reset(void) {
+    memset(rs_sh, 0, sizeof rs_sh), memset(rs_km, 0, sizeof rs_km), memset(rs_kmt, 0, sizeof rs_kmt);
+    if (sh_key) memset(sh_key, 0, SH_TB * sizeof(uint64_t)), memset(sh_st, 0, SH_TB * sizeof(uint16_t));
+    sh_pass = 1, sh_np = 0;
+}
+#define SH(k) (rs_sh[sh_p][k]++)
+#define KM(k) (rs_km[kmt][kmb][k]++)
+   // 診断 (16.58): all 節点 x 残りの深さ: 回した数・置換表あり・HN あり・読んだ手・HN の順位より後ろの手・置換表の深さの差の和   // 診断 (16.55): [PV/cut/all][残りの深さ][入った・手の回しに来た・読んだ手・最初の読みの深さの減り (手)・beta 切り・1 手目で切り]
 #endif
 static uint8_t rs_qth[MAX_THREADS][MAX_PLY + 2];      // 案 QN: その手数の節点で相手の 2 手目の脅威があった印
 static int rs_qnin[MAX_THREADS];                      // 案 QN: null の読みの中 (入れ子にしない)      // その手数でパス (null move) をした印
@@ -402,6 +443,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     // 葉: 近くの四の静止探索 (相手の五は止めてから)
     if (depth <= 0 && !b->p4cnt[op][P4_FIVE]) {
         rs_stat[1]++;
+#ifdef G2_RDUMP
+        rs_sh[ply < SH_P ? ply : SH_P - 1][1]++;
+        if (ply < MAX_PLY + 4) sh_ek[ply] = 8;
+#endif
         if (TR_HERE) TRP("X leaf ply %d\n", ply);
         return ns_ql(c, alpha, beta, ply, RS_QL, 0, 0);
     }
@@ -415,6 +460,12 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 #ifdef G2_RDUMP
     const int eb_t = is_pv ? 0 : cut ? 1 : 2, eb_d = depth / RSU > 31 ? 31 : depth / RSU;
     rs_eb[eb_t][eb_d][0]++;
+    const int sh_p = ply < SH_P ? ply : SH_P - 1, kmt = is_pv ? 0 : (ply >= 1 && rs_kmt[ply - 1] == 1) ? 2 : 1, kmb = sh_band(ply);
+    if (ply < MAX_PLY + 4) rs_kmt[ply] = kmt;
+    SH(0), KM(0);
+    sh_visit(b->hash, sh_p);
+    if (ply < MAX_PLY + 4) sh_ek[ply] = 4;
+    double ekc[9] = {0};
 #endif
 
     if (b->p4cnt[me][P4_FIVE]) return SCORE_WIN - ply;
@@ -426,6 +477,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
     int opfive = b->p4cnt[op][P4_FIVE];
     if (opfive) {
+#ifdef G2_RDUMP
+        SH(17);
+        if (ply < MAX_PLY + 4) sh_ek[ply] = 3;
+#endif
         // 相手の五の点: 止めるしかない。深さは rs_ext5 だけ減らす (読み筋を短くしない)
         if (opfive >= 2) return -(SCORE_WIN - ply - 1);
         int q = find_unique_cell(b, op, P4_FIVE);
@@ -458,7 +513,12 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
         return v;
     }
-    if (has_flex4(b, me)) return SCORE_WIN - ply - 2;
+    if (has_flex4(b, me)) {
+#ifdef G2_RDUMP
+        SH(18);
+#endif
+        return SCORE_WIN - ply - 2;
+    }
     int op_threat = has_flex4(b, op);
 
     // 置換表 (案 EW: singular の確かめの読み (excl >= 0) は置換表を読み書きしない。読まない手は excl)
@@ -472,6 +532,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         ttflag = e.flag;
         if (!is_pv && e.depth >= depth &&
             (e.flag == TT_EXACT || (e.flag == TT_LOWER && ttv >= beta) || (e.flag == TT_UPPER && ttv <= alpha))) {
+#ifdef G2_RDUMP
+            SH(2), KM(1);
+            if (ply < MAX_PLY + 4) sh_ek[ply] = 1;
+#endif
             if (TR_HERE) TRP("X tt ply %d ed %d flag %d v %d\n", ply, e.depth, e.flag, ttv);
             return ttv;
         }
@@ -518,12 +582,18 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // S4: VCF での見切り (評価が alpha よりずっと下なら、四の静止探索だけで判断する)
         if (sp.rs_raz && (!sp.rs_razd || depth < sp.rs_razd) && eval + sp.rs_raz * (depth + RSU) / RSU < alpha) {   // rs_razd: 浅い所 (depth < rs_razd) だけ (Rapfi の形)
             rs_stat[3]++;
+#ifdef G2_RDUMP
+            SH(3), KM(2), sh_ek[ply < MAX_PLY + 4 ? ply : MAX_PLY + 3] = 2;
+#endif
             return ns_ql(c, alpha, alpha + 1, ply, RS_QL, 0, 0);
         }
         // S4: 子の見切り (評価が beta より十分上なら読まずに返す。自分が四を続けている筋は除く)
         int chain4 = ply >= 4 && c->natt[ply - 2] == 2 && c->natt[ply - 4] == 2;
         if (sp.rs_fut && !chain4 && eval - sp.rs_fut * (depth - RSU + (improving ? 0 : RSU / 2)) / RSU >= beta) {
             rs_stat[2]++;
+#ifdef G2_RDUMP
+            SH(3), KM(2), sh_ek[ply < MAX_PLY + 4 ? ply : MAX_PLY + 3] = 2;
+#endif
             if (TR_HERE) TRP("X fut ply %d eval %d\n", ply, eval);
             return eval;
         }
@@ -541,7 +611,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         board_pass(b);
         rs_nmp[c->id][ply] = 0;
         if (c->stop) return 0;
-        if (v >= beta) { rs_stat[7]++; return v >= SCORE_WIN_MIN ? beta : v; }
+        if (v >= beta) {
+            rs_stat[7]++;
+#ifdef G2_RDUMP
+            SH(3), KM(2), sh_ek[ply < MAX_PLY + 4 ? ply : MAX_PLY + 3] = 2;
+#endif
+            return v >= SCORE_WIN_MIN ? beta : v;
+        }
     }
 
     // 案 QN (16.54): 相手の静かな積み上げの検出。自分がパスして相手にもう 1 手打たせ (null move)、浅く読んで評価より rs_qnm 以上
@@ -887,6 +963,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (v >= rb) {
                 rs_stat[12]++;
                 if (v < SCORE_WIN_MIN) tt_store_w(b->hash, v, q, pdp + RSU, TT_LOWER, ply, 0);
+#ifdef G2_RDUMP
+                SH(3), KM(2), sh_ek[ply < MAX_PLY + 4 ? ply : MAX_PLY + 3] = 2;
+#endif
                 return v >= SCORE_WIN_MIN ? v : v - sp.rs_pc;
             }
         }
@@ -904,8 +983,19 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int mr_done = 0, mr_k[8], mr_nk = 0;   // 案 IU: 残した手
 #ifdef G2_RDUMP
     rs_eb[eb_t][eb_d][1]++;
+    SH(4), KM(3);
+    if (op_threat) SH(19);
     if (eb_t == 2) { rs_hn[eb_d][0]++; rs_hn[eb_d][1] += tthit; rs_hn[eb_d][2] += hm_lim < (1 << 30); if (tthit) rs_hn[eb_d][5] += (double)(depth - e.depth) / RSU; }
 #endif
+    int fx[8], nfx = 0;   // 案 NB: 相手の達四の点
+    if (sp.rs_dfx && op_threat && !restricted(b, op)) {
+        for (int y = 0; y < b->size && nfx < 8; y++)
+            for (uint32_t row = board_cand_row(b, y); row && nfx < 8; row &= row - 1) {
+                const int x = to_pos(0, y) + __builtin_ctz(row);
+                if (b->pat4[op][x] == P4_FLEX4) fx[nfx++] = x;
+            }
+        if (nfx >= 8) nfx = 0;   // 多すぎる (数えきれない) ときは使わない
+    }
     int lastown = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     // 速さ (17.14): 細い節点 (案 MG の nar) で手数の枝刈りの手数に達したら、残りの手を選び直さず (pick_move) 詰め直さずに (下の S3) ここで終える。
     // 既定の設定では nar の節点で手数の枝刈りから外れる手 (四は nar では外れない・rs_mr・rs_mcdk/rs_mepd・HM の rs_wk・rs_l2) がなく、
@@ -945,6 +1035,24 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int four = a4 >= P4_BLOCK4, three = a4 >= P4_FLEX3 && a4 <= P4_FLEX3_2X;
         int defend = d4 >= P4_FLEX3;   // 相手の三・四の点をふさぐ
         int trivial = a4 < P4_FLEX2 && d4 < P4_FLEX2;
+        // 案 NB (16.131): 相手に活三 (達四の点) がある節点で、四でなく、相手の達四の点のどれかと同じ線の 5 マス以内に入らない手は、
+        // 打っても達四の点が残り、子で入ってすぐ負ける (G2 の木の 12%、Rapfi は 3%)。打たずに負けの値とし、読んだ手に数えない
+        // (読んだ手の数で決まる削り・手数の枝刈りが、受けにならない手で進まないように)。相手が禁じ手のある黒なら達四の点が禁手かもしれないので使わない
+        if (nfx > 0 && !four) {
+            int ok = 1;
+            for (int k = 0; k < nfx && ok; k++) {
+                int dx = pos_x(q) - pos_x(fx[k]), dy = pos_y(q) - pos_y(fx[k]);
+                if (dx < 0) dx = -dx;
+                if (dy < 0) dy = -dy;
+                ok = (dx == 0 || dy == 0 || dx == dy) && (dx > dy ? dx : dy) <= 5;
+            }
+            if (!ok) {
+                const int vl = -(SCORE_WIN - ply - 3);
+                if (vl > best) best = vl;
+                rs_stat[12]++;
+                continue;
+            }
+        }
         // 案 LD (16.95): 支配された点の静かな手は読まない (ビット 1) か、多く削る (ビット 2)
         int dom = 0;
         if (sp.rs_dom && ply > 0 && searched > 0 && !four && !three && !defend && !op_threat && depth >= sp.rs_domd * RSU) {
@@ -1286,6 +1394,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
         }
         if (probe) {
+#ifdef G2_RDUMP
+            rs_sh[ply + 1 < SH_P ? ply + 1 : SH_P - 1][1]++;
+#endif
             if (searched == 0) v = -leaf_call(c, -beta, -alpha, ply + 1, ev);
             else {
                 v = -leaf_call(c, -alpha - 1, -alpha, ply + 1, ev);
@@ -1325,6 +1436,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 }
                 if (!hp_done) {
                     if (ply + 1 < MAX_PLY) c->pred[ply + 1] = r;   // 案 JC
+#ifdef G2_RDUMP
+                    if (r > 0) SH(8);
+#endif
                     v = -rs_pvs(c, -alpha - 1, -alpha, nd - r, ply + 1, 0, 1);
                     if (ply + 1 < MAX_PLY) c->pred[ply + 1] = 0;
                 }
@@ -1359,6 +1473,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (xa_skip) rs_stat[12]++;
                 if (v > alpha && r > 0 && !c->stop && !xa_skip) {
                     rs_stat[6]++;
+#ifdef G2_RDUMP
+                    SH(9);
+#endif
                     lbr = 1;
                     // 案 IB (16.65): 読み直しの深さを、削った読みの値で 1 段上下させる。最善より大きく上なら本物らしいので 1 段深く、
                     // わずかに上なだけなら 1 段浅く (読み直しの多くは浅く確かめれば済む)。浅く読み直して alpha を超えなければ終わり
@@ -1384,7 +1501,12 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 int xu_ext = sp.rs_xu && r == 0 && v > alpha && v < SCORE_WIN_MIN && best > -SCORE_WIN_MIN && v > best + sp.rs_xdm && !c->stop &&
                              2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth;
                 if (xu_ext && !is_pv && (sp.rs_xu & 1)) { rs_stat[12]++; v = -rs_pvs(c, -alpha - 1, -alpha, nd + RSU, ply + 1, 0, !cut); }
-                if (is_pv && v > alpha && v < beta && !c->stop) v = -rs_pvs(c, -beta, -alpha, nd + (xu_ext && (sp.rs_xu & 2) ? RSU : 0), ply + 1, 1, 0);
+                if (is_pv && v > alpha && v < beta && !c->stop) {
+#ifdef G2_RDUMP
+                    SH(10);
+#endif
+                    v = -rs_pvs(c, -beta, -alpha, nd + (xu_ext && (sp.rs_xu & 2) ? RSU : 0), ply + 1, 1, 0);
+                }
             }
             board_undo(b);
             // 案 IG (16.69): 削った読みが alpha を超えた手 (削りの見込み違い) の履歴を、読み直しの結果で動かす。
@@ -1422,6 +1544,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (sp.rs_wm && v > alpha0 - sp.rs_wm) hm_cw = searched;   // 案 HM: 惜しかった手の最後の順位
 #ifdef G2_RDUMP
         rs_eb[eb_t][eb_d][2]++;
+        SH(5), KM(6);
+        ekc[probe ? 8 : sh_ek[ply + 1 < MAX_PLY + 4 ? ply + 1 : MAX_PLY + 3]]++;
+        if (op_threat) SH(20);
         if (eb_t == 2) { rs_hn[eb_d][3]++; rs_hn[eb_d][4] += searched > hm_lim; }
         rs_eb[eb_t][eb_d][3] += (double)(depth - (searched == 1 ? nd : nd - r)) / RSU;
         int rd_cat = four ? 0 : three ? 1 : defend ? 2 : 3;
@@ -1513,6 +1638,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 #ifdef G2_RDUMP
     if (excl < 0) { extern long rd_mv[4][2]; int g = depth < RSU ? 0 : depth < 2 * RSU ? 1 : depth < 3 * RSU ? 2 : 3; rd_mv[g][0]++; rd_mv[g][1] += searched; }
     if (depth >= 2 * RSU && searched > 0 && best < beta && excl < 0) { extern long rd_low[6]; rd_low[(ttmove >= 0) * 3 + (depth >= 8 * RSU ? 2 : depth >= 4 * RSU)]++; }
+#endif
+#ifdef G2_RDUMP
+    if (searched > 0 && excl < 0) {
+        if (best >= beta) SH(6), KM(4), rs_sh[sh_p][13] += searched == 1, rs_sh[sh_p][14] += searched;
+        else if (best <= alpha0) SH(7), KM(5), rs_sh[sh_p][21] += op_threat;
+        if (best >= beta || best <= alpha0) for (int k = 0; k < 9; k++) rs_ek[op_threat][best >= beta][k] += ekc[k];
+        if (ply < MAX_PLY + 4) sh_ek[ply] = best >= beta ? 5 : best <= alpha0 ? 6 : 7;
+    }
 #endif
     int flag = best >= beta ? TT_LOWER : (best > alpha0 ? TT_EXACT : TT_UPPER);
     int hr_st = sp.rs_sv && tthit && e.depth < depth && e.depth >= depth - sp.rs_wd && ttflag == flag && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN &&

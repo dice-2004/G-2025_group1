@@ -677,6 +677,12 @@ static int timed(Rule rule, int ms, int threads) {
 #ifdef G2_RDUMP
         { extern long rd_cut[6][4]; fprintf(stderr, "CUT"); for (int g = 0; g < 6; g++) for (int j = 0; j < 4; j++) fprintf(stderr, " %ld", rd_cut[g][j]); extern long rd_low[6]; for (int g = 0; g < 6; g++) fprintf(stderr, " %ld", rd_low[g]); extern long rd_mv[4][2]; for (int g = 0; g < 4; g++) fprintf(stderr, " %ld %ld", rd_mv[g][0], rd_mv[g][1]); memset(rd_mv, 0, sizeof rd_mv); extern long rd_cat2[4][4]; for (int g = 0; g < 16; g++) fprintf(stderr, " %ld", rd_cat2[g / 4][g % 4]); memset(rd_cat2, 0, sizeof rd_cat2); fprintf(stderr, "\n"); memset(rd_cut, 0, sizeof rd_cut); memset(rd_low, 0, sizeof rd_low); }
         { extern double rs_eb[3][32][6]; for (int t = 0; t < 3; t++) for (int d = 0; d < 32; d++) if (rs_eb[t][d][0] > 0) fprintf(stderr, "EB %d %d %.0f %.0f %.0f %.2f %.0f %.0f\n", t, d, rs_eb[t][d][0], rs_eb[t][d][1], rs_eb[t][d][2], rs_eb[t][d][3], rs_eb[t][d][4], rs_eb[t][d][5]); memset(rs_eb, 0, sizeof rs_eb); }
+        { extern double rs_sh[48][24], rs_km[3][6][8]; extern long sh_ps_nodes[256]; extern int sh_ps_depth[256], sh_np; extern void rs_sh_reset(void);
+          for (int p = 0; p < 48; p++) if (rs_sh[p][0] + rs_sh[p][1] > 0) { fprintf(stderr, "SH %d", p); for (int k = 0; k < 24; k++) fprintf(stderr, " %.0f", rs_sh[p][k]); fprintf(stderr, "\n"); }
+          for (int t = 0; t < 3; t++) for (int g = 0; g < 6; g++) { fprintf(stderr, "KM %d %d", t, g); for (int k = 0; k < 8; k++) fprintf(stderr, " %.0f", rs_km[t][g][k]); fprintf(stderr, "\n"); }
+          for (int i = 0; i < sh_np; i++) fprintf(stderr, "PS %d %d %ld\n", i, sh_ps_depth[i], sh_ps_nodes[i]);
+          { extern double rs_ek[2][2][9]; for (int t = 0; t < 2; t++) for (int o = 0; o < 2; o++) { fprintf(stderr, "EK %d %d", t, o); for (int k = 0; k < 9; k++) fprintf(stderr, " %.0f", rs_ek[t][o][k]); fprintf(stderr, "\n"); } memset(rs_ek, 0, sizeof rs_ek); }
+          rs_sh_reset(); }
         { extern double rs_hn[32][6]; for (int d = 0; d < 32; d++) if (rs_hn[d][0] > 0) fprintf(stderr, "HN %d %.0f %.0f %.0f %.0f %.0f %.1f\n", d, rs_hn[d][0], rs_hn[d][1], rs_hn[d][2], rs_hn[d][3], rs_hn[d][4], rs_hn[d][5]); memset(rs_hn, 0, sizeof rs_hn); }
 #endif
         if (getenv("G2_ORDSTAT")) {

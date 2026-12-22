@@ -1,0 +1,201 @@
+--- /home/user/diag/search.cpp.bak_sh	2026-12-22 15:28:25.946550512 +0000
++++ search/ab/search.cpp	2026-12-22 15:49:53.762982414 +0000
+@@ -1139,6 +1139,27 @@
+ long g2RdCut[6][4], g2RdLow[6], g2RdMv[4][2];
+ double g2Eb[3][32][6];   // G2 診断 (RAPFI_EBDUMP): [PV/cut/all][残りの深さ][入った・手の回しに来た・読んだ手・最初の読みの深さの減り・beta 切り・1 手目で切り]
+ struct G2EbDump { ~G2EbDump() { if (!std::getenv("RAPFI_EBDUMP")) return; for (int t = 0; t < 3; t++) for (int d = 0; d < 32; d++) if (g2Eb[t][d][0] > 0) std::fprintf(stderr, "EB %d %d %.0f %.0f %.0f %.2f %.0f %.0f\n", t, d, g2Eb[t][d][0], g2Eb[t][d][1], g2Eb[t][d][2], g2Eb[t][d][3], g2Eb[t][d][4], g2Eb[t][d][5]); } } g2EbDumper;   // G2 診断: 2 手以上の深さの beta 切り (数・1 手目・3 手目まで・何手目の和)
++// G2 診断 (16.131、木の形の比較、RAPFI_SHDUMP): G2 の rs_sh / rs_km と同じ定義
++double g2Sh[48][24], g2Km[3][6][8]; int g2Kmt[256]; uint8_t g2Ek[260]; double g2EkC[2][2][9];
++static uint64_t *g2ShKey; static uint16_t *g2ShSt; static uint16_t g2ShPass = 1;
++static long g2PsNodes[256]; static int g2PsDepth[256], g2Np;
++static inline int g2Band(int p) { return p <= 2 ? 0 : p <= 4 ? 1 : p <= 6 ? 2 : p <= 8 ? 3 : p <= 12 ? 4 : 5; }
++static void g2ShVisit(uint64_t k, int p) {
++    const uint64_t TB = 1u << 22;
++    if (!g2ShKey) g2ShKey = (uint64_t *)calloc(TB, 8), g2ShSt = (uint16_t *)calloc(TB, 2);
++    uint64_t h = (k ^ (k >> 29)) & (TB - 1);
++    for (uint64_t g = 0; g < TB; g++, h = (h + 1) & (TB - 1)) {
++        if (!g2ShSt[h]) { g2ShKey[h] = k, g2ShSt[h] = g2ShPass; return; }
++        if (g2ShKey[h] == k) { if (g2ShSt[h] == g2ShPass) g2Sh[p][11]++; else g2Sh[p][12]++, g2ShSt[h] = g2ShPass; return; }
++    }
++}
++struct G2ShDump { ~G2ShDump() { if (!std::getenv("RAPFI_SHDUMP")) return;
++    for (int p = 0; p < 48; p++) if (g2Sh[p][0] + g2Sh[p][1] > 0) { std::fprintf(stderr, "SH %d", p); for (int k = 0; k < 24; k++) std::fprintf(stderr, " %.0f", g2Sh[p][k]); std::fprintf(stderr, "\n"); }
++    for (int t = 0; t < 3; t++) for (int g = 0; g < 6; g++) { std::fprintf(stderr, "KM %d %d", t, g); for (int k = 0; k < 8; k++) std::fprintf(stderr, " %.0f", g2Km[t][g][k]); std::fprintf(stderr, "\n"); }
++    for (int i = 0; i < g2Np; i++) std::fprintf(stderr, "PS %d %d %ld\n", i, g2PsDepth[i], g2PsNodes[i]);
++    for (int t = 0; t < 2; t++) for (int o = 0; o < 2; o++) { std::fprintf(stderr, "EK %d %d", t, o); for (int k = 0; k < 9; k++) std::fprintf(stderr, " %.0f", g2EkC[t][o][k]); std::fprintf(stderr, "\n"); } } } g2ShDumper;
++#define G2SH(k) (g2on ? (void)g2Sh[g2p][k]++ : (void)0)
++#define G2KM(k) (g2on ? (void)g2Km[g2kt][g2kb][k]++ : (void)0)
+ Value updateRootMove(Board       &board,
+                      SearchStack *ss,
+                      Pos          move,
+@@ -1237,6 +1258,7 @@
+     uint16_t oppo5 = board.p4Count(oppo, A_FIVE);           // opponent five
+     uint16_t oppo4 = oppo5 + board.p4Count(oppo, B_FLEX4);  // opponent straight four and five
+ 
++    if (depth <= 0.0f) g2Sh[std::min(ss->ply, 47)][1]++, g2Ek[std::min(ss->ply, 259)] = 8;
+     // Dive into vcf search when the depth reaches zero (~17 elo)
+     if (depth <= 0.0f && (g2Abl() & 1) && !oppo5) {
+         Value qv = quickWinCheck<Rule>(board, ss->ply, beta);
+@@ -1248,6 +1270,17 @@
+     }
+     const int g2t = PvNode ? 0 : cutNode ? 1 : 2, g2d = std::min(31, (int)depth);
+     g2Eb[g2t][g2d][0]++;
++    const bool g2on = !RootNode;
++    const int  g2p = std::min(ss->ply, 47), g2kt = PvNode ? 0 : (ss->ply >= 1 && g2Kmt[ss->ply - 1] == 1) ? 2 : 1, g2kb = g2Band(ss->ply);
++    g2Kmt[std::min(ss->ply, 255)] = RootNode ? 0 : g2kt;
++    if (RootNode) { g2ShPass++; if (g2Np < 256) g2PsDepth[g2Np] = (int)searchData->rootDepth, g2PsNodes[g2Np++] = (long)thisThread->numNodes.load(std::memory_order_relaxed); }
++    G2SH(0), G2KM(0);
++    if (g2on) g2ShVisit(board.zobristKey(), g2p);
++    if (g2on && ss->skipMove) g2Sh[g2p][16]++;
++    bool g2f5 = false; int g2sc = 0; Value g2a0 = alpha;
++    const int g2pe = std::min(ss->ply, 258);
++    g2Ek[g2pe] = 4;
++    double g2ekc[9] = {0};
+ 
+     int            moveCount = 0, nonMatedCount = 0;
+     Value          bestValue = -VALUE_INFINITE, value;
+@@ -1274,6 +1307,7 @@
+ 
+         // Check for immediate winning
+         if ((value = quickWinCheck<Rule>(board, ss->ply, beta)) != VALUE_ZERO) {
++            G2SH(18);
+             // Do not return mate that longer than maxMoves option
+             if (board.nonPassMoveCount() + mate_step(value, ss->ply) > options.maxMoves)
+                 value = getDrawValue(board, options, ss->ply);
+@@ -1325,6 +1359,7 @@
+         && (ttBound & (ttValue >= beta ? BOUND_LOWER : BOUND_UPPER))) {
+         // Update move heuristics for ttMove
+         histTracker.updateTTMoveStats(depth, ttMove, ttValue, beta);
++        G2SH(2), G2KM(1); g2Ek[g2pe] = 1;
+         return ttValue;
+     }
+ 
+@@ -1346,8 +1381,10 @@
+         ss->staticEval = -(ss - 1)->staticEval;
+ 
+         // Skip early pruning when we only have one possible move
+-        if (oppo5)
++        if (oppo5) {
++            G2SH(17); g2f5 = true;
+             goto moves_loop;
++        }
+     }
+     else if (!RootNode) {
+         std::tie(eval, improvement) = computeStaticEval<
+@@ -1358,6 +1395,7 @@
+     if (!(g2Abl() & 2) && !PvNode
+         && (alpha < VALUE_MATE_IN_MAX_PLY || !ttHit)  // We are not searching for a short win
+         && eval + razorMargin<Rule>(depth) < alpha) {
++        G2SH(3), G2KM(2); g2Ek[g2pe] = 2;
+         return vcfsearch<Rule, NonPV>(board, ss, alpha, alpha + 1);
+     }
+ 
+@@ -1365,8 +1403,10 @@
+     if (!(g2Abl() & 4) && !PvNode && eval < VALUE_MATE_IN_MAX_PLY  // Do not return unproven wins
+         && beta > VALUE_MATED_IN_MAX_PLY         // Confirm non-losing move exists
+         && eval - futilityMargin<Rule>(depth - 1, cutNode && !ttHit, improvement > 0) >= beta
+-        && !((ss - 2)->moveP4[self] >= E_BLOCK4 && (ss - 4)->moveP4[self] >= E_BLOCK4))
++        && !((ss - 2)->moveP4[self] >= E_BLOCK4 && (ss - 4)->moveP4[self] >= E_BLOCK4)) {
++        G2SH(3), G2KM(2); g2Ek[g2pe] = 2;
+         return eval;
++    }
+ 
+     // Step 9. Null move pruning (~3 elo)
+     if (!(g2Abl() & 64) && !PvNode && !oppo4 && !skipMove && eval >= beta
+@@ -1387,15 +1427,19 @@
+             if (value >= VALUE_MATE_IN_MAX_PLY)
+                 value = beta;
+ 
+-            if (std::abs(beta) < VALUE_MATE_IN_MAX_PLY)
++            if (std::abs(beta) < VALUE_MATE_IN_MAX_PLY) {
++                G2SH(3), G2KM(2); g2Ek[g2pe] = 2;
+                 return value;
++            }
+             else {
+                 // Do verification search at high depths, with null move pruning disabled.
+                 // An all-blocked sentinel from this same-frame call carries no real
+                 // score and must not confirm the cutoff.
+                 Value v = search<Rule, NonPV>(board, ss, beta - 1, beta, depth - r, false);
+-                if (v >= beta && v != -VALUE_BLOCKED)
++                if (v >= beta && v != -VALUE_BLOCKED) {
++                    G2SH(3), G2KM(2); g2Ek[g2pe] = 2;
+                     return value;
++                }
+             }
+         }
+     }
+@@ -1415,8 +1459,10 @@
+         Value qv = quickWinCheck<Rule>(board, ss->ply, beta);
+         return qv != VALUE_ZERO ? qv : Evaluation::evaluate<Rule>(board, alpha, beta);
+     }
+-    if (depth <= 0)
++    if (depth <= 0) {
++        G2SH(15), G2KM(2); g2Ek[g2pe] = 2;
+         return vcfsearch<Rule, NT>(board, ss, alpha, beta);
++    }
+ 
+     // Internal iterative deepening on higher depth (~1 elo)
+     if (depth >= IID_DEPTH && !ttMove) {
+@@ -1466,6 +1512,9 @@
+     // Step 11. Loop through all legal moves until no moves remain
+     // or a beta cutoff occurs.
+     g2Eb[g2t][g2d][1]++;
++    if (!g2f5) G2SH(4), G2KM(3);
++    if (!g2f5 && oppo4) G2SH(19);
++    g2a0 = alpha;
+     while (Pos move = mp()) {
+ #ifdef POLICY_TRAINING
+         initializePolicyTraceEvent<NT>(mp,
+@@ -1748,6 +1797,9 @@
+         board.move<Rule>(move);
+         assert(board.zobristKey() == childKey);
+         g2Eb[g2t][g2d][2]++;
++        if (!g2f5) G2SH(5), G2KM(6);
++        if (!g2f5 && oppo4) G2SH(20);
++        g2sc++;
+         Depth g2fd = newDepth;
+ 
+         // Step 15. Late move reduction (LMR). Moves are searched with a reduced
+@@ -1774,6 +1826,7 @@
+             // Clamp the LMR depth to newDepth (no depth less than one)
+             Depth d = std::max(std::min(newDepth - r, newDepth + 1), 1.0f);
+             g2fd = d;
++            if (d < newDepth) G2SH(8);
+ #ifdef POLICY_TRAINING
+             currentPolicyTrace.plannedReduction = r;
+             recordPolicyTraceSearch(currentPolicyTrace, d);
+@@ -1792,6 +1845,7 @@
+                 newDepth += ext;
+ 
+                 if (d < newDepth) {
++                    G2SH(9);
+ #ifdef POLICY_TRAINING
+                     recordPolicyTraceSearch(currentPolicyTrace, newDepth);
+ #endif
+@@ -1837,11 +1891,13 @@
+ #endif
+             (ss + 1)->pv[0]        = Pos::NONE;
+             (ss + 1)->dbValueDepth = INT16_MIN;  // Clear database value depth of next move
++            if (g2sc > 1) G2SH(10);
+             value = -search<Rule, PV>(board, ss + 1, -beta, -alpha, newDepth, false);
+         }
+ 
+         // Step 17. Undo move
+         board.undo<Rule>();
++        g2ekc[g2Ek[g2pe + 1]]++;
+ 
+         if (RootNode && thisThread->isMainThread())
+             ctx.printer.printLeavingMove(*thisThread,
+@@ -2045,6 +2101,12 @@
+                            bound);
+ #endif
+ 
++    if (g2sc > 0 && !skipMove && !g2f5) {
++        if (bestValue >= beta) { G2SH(6), G2KM(4); if (g2on) g2Sh[g2p][13] += g2sc == 1, g2Sh[g2p][14] += g2sc; }
++        else if (bestValue <= g2a0) { G2SH(7), G2KM(5); if (oppo4 && g2on) g2Sh[g2p][21]++; }
++        if (g2on && (bestValue >= beta || bestValue <= g2a0)) for (int k = 0; k < 9; k++) g2EkC[oppo4 ? 1 : 0][bestValue >= beta][k] += g2ekc[k];
++    }
++    g2Ek[g2pe] = g2f5 ? 3 : bestValue >= beta ? 5 : bestValue <= g2a0 ? 6 : 7;
+     // Step 21. Save TT entry for this position
+     // If no good move is found and the previous position was ttPv, then the previous
+     // opponent move is probably good and the new position is added to the search tree.
