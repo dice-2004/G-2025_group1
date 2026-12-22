@@ -3345,6 +3345,16 @@ static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *re
         if (lim->verbose) fprintf(stderr, "opponent VCT zone: %d / %d root moves kept\n", m, nr);
         if (m > 0) { vz_stat[5] += nr - m; nr = m; }
     }
+    if ((sp.rs_lnf & 4) && nr > 1) {
+        // 案 NE (16.132) ビット 4: 根でも孤立した四を外す (ほかに手が残るときだけ。白番で相手の止める点が禁手の四は残す)
+        int k = 0;
+        RootMove keep[MAX_MOVES];
+        for (int i = 0; i < nr; i++) {
+            int p = root[i].pos;
+            if (!(b->pat4[me][p] == P4_BLOCK4 && b->pat4[op][p] < sp.rs_lnfd && !rs_lnf_win(b, me, op, p))) keep[k++] = root[i];
+        }
+        if (k > 0 && k < nr) { memcpy(root, keep, sizeof(RootMove) * k); nr = k; }
+    }
     if (sp.dfdef_pct > 0 && ndefs < 0 && nr > 1) dfpn_defenses(c, b, op, root, &nr, hard, lim->verbose);
     res->move = root[0].pos;
     if (nr == 1) { res->reason = "only-move"; return; }
