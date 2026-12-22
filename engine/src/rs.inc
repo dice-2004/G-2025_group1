@@ -358,6 +358,16 @@ static inline int rs_tt_cand(const Board *b, int me, int op, int op_threat, int 
     return !op_threat || b->pat4[me][t] >= P4_BLOCK4 || b->pat4[op][t] >= P4_BLOCK4;
 }
 // 案 TF: rs_gen_fast が作る手の数 (生成せずに手数の枝刈りで終えたときの統計 rs_stat[4] 用)
+// 案 MY: 再生する手の点を置換表の手の次 (+2^27) にする。top (最初に読む手) も直す
+static inline void rs_sq_bump(Move *list, int n, int q, int *top) {
+    for (int j = 0; j < n; j++)
+        if (list[j].pos == q) {
+            list[j].score += 1 << 27;
+            if (*top >= 0 && list[j].score > list[*top].score) *top = j;
+            rs_stat[12]++;
+            return;
+        }
+}
 static int rs_gen_count(const Board *b, int me, int op, int op_threat) {
     int x0, x1, y0, y1, n = 0, left = 0;
     board_area(b, 2, &x0, &x1, &y0, &y1);
@@ -386,6 +396,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int me = board_side(b), op = opp_color(me);
     c->pvlen[ply] = 0;
     if (ply <= MAX_PLY) c->rll[ply] = 0;
+    if (ply <= MAX_PLY) c->sqn[ply] = 0;
     if (ply == 1) rs_jn_act = rs_jn_top = 0;   // 案 TF: 根の手ごとに記録を空に (止めて抜けた節点の分を残さない)
     if (TR_HERE) TRP("N it %d ply %d d %d a %d b %d pv %d cut %d ex %d\n", c->root_depth, ply, depth, alpha, beta, is_pv, cut, ply < MAX_PLY ? c->excl[ply] : -1);
     // 葉: 近くの四の静止探索 (相手の五は止めてから)
@@ -612,6 +623,17 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     }
     // 案 MC (16.105): 相手に (禁じ手でない) 四三の点があり活三がない節点では、四三の点とその点を通る三・四の線の上の空点 (受け) と自分の四だけを生成する
     // (Rapfi の受けの手の生成と同じ考え。案 AF (10.15) は古い pvs で試したもので、rs では効いていなかった)。延長・削りは普通の節点のまま
+    // 案 MY (16.128): 反駁の筋の再生。祖先の節点 p で、前に読んだ兄弟の手を反駁した読み筋 L (p+1 手目からの相手の反駁・自分の最善の受け・…) を覚えておき、
+    // 今の兄弟の下でも p+1 手目から今の手数の 1 手前までが L と同じなら、L の次の手 (たいていは相手の反駁への自分の受け) を置換表の手の次に読み、削り・手数の枝刈りから外す。
+    // G2 だけが間違える局面では、正しい手の後の相手の応手への正しい受けが 2 手先で削られて読み直されない (16.128 の 1・2)。兄弟の読みではその受けが分かっていることを使う
+    int sqmv = -1;
+    if (sp.rs_sq && ply >= 3 && (!(sp.rs_sqm & 8) || ((ply & 1) ? op : me) == BLACK)) {   // rs_sqm ビット 8: 根が黒の読みだけ
+        for (int pp = ply - 2; pp >= 1 && pp >= ply - 1 - sp.rs_sqk; pp--) {
+            int k = ply - pp - 1, ok = c->sqn[pp] > k && (!(sp.rs_sqm & 4) || (k & 1));   // rs_sqm ビット 4: 反駁された側の受け (k が奇数) だけ
+            for (int j = 0; j < k && ok; j++) ok = b->moves[b->nmoves - k + j] == c->sq[pp][j];
+            if (ok && b->cell[c->sq[pp][k]] == EMPTY) { sqmv = c->sq[pp][k]; break; }
+        }
+    }
     int b43 = 0;
     if (sp.rs_b43 && !tzon && !op_threat && excl < 0 && ply > 0 && depth >= sp.rs_b43d * RSU && b->p4cnt[op][P4_BLOCK4_FLEX3] > 0 &&
         b4f3_mark(c, b, op))
@@ -628,6 +650,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         list[0].pos = ttmove, list[0].score = 1 << 28, list[0].value = 0;
         n = 2, top = 0;
     } else n = fast ? rs_gen_fast(c, list, me, op, op_threat, ttmove, ply, prev, lastown0, &top) : gen_moves(c, list, me, op, op_threat, ttmove, ply, 0, tzon);
+    if (sqmv >= 0 && !tf) rs_sq_bump(list, n, sqmv, &top);   // 案 MY
     if (b43) tzon = 0;   // 案 MC: 生成だけ絞る
     if (!fast && sp.rs_hist && prev >= 0) {
         // S5: 1 手前の相手の手への応手の履歴を並べ方に足す
@@ -888,7 +911,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     // 既定の設定では nar の節点で手数の枝刈りから外れる手 (四は nar では外れない・rs_mr・rs_mcdk/rs_mepd・HM の rs_wk・rs_l2) がなく、
     // 打ち切る条件が選ぶ手によらないので、下の S3 が残りを全部捨てるのと同じ (読む手・順番・ノード数は同じ)。細い節点の多くはここで終わる
 #ifndef G2_TRACE
-    const int nar_drop = nar && !sp.rs_mr && !sp.rs_l2 && !mcdk && !hm_keep && !sp.rs_dom && !sp.rs_lp && !trk;
+    const int nar_drop = nar && !sp.rs_mr && !sp.rs_l2 && !mcdk && !hm_keep && !sp.rs_dom && !sp.rs_lp && !trk && sqmv < 0;
 #else
     const int nar_drop = 0;   // 追跡版は S3 の記録 (P mcp) を残す
 #endif
@@ -904,6 +927,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             const int k0 = c->killer[ply][0], k1 = c->killer[ply][1];
             c->killer[ply][0] = tf_k0, c->killer[ply][1] = tf_k1;
             n = rs_gen_fast(c, list, me, op, op_threat, ttmove, ply, prev, lastown0, &top);
+            if (sqmv >= 0) rs_sq_bump(list, n, sqmv, &top);   // 案 MY
             c->killer[ply][0] = k0, c->killer[ply][1] = k1;
             for (int k = tf_mark; k < rs_jn_top; k++) rs_jn_swap(k);
             rs_tf_end(), tf = 0;
@@ -917,7 +941,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (q == excl) continue;
         TR_NEXT(q);
         int a4 = b->pat4[me][q], d4 = b->pat4[op][q];
-        if (sp.rs_lp && ply + 1 <= MAX_PLY) c->rll[ply + 1] = 0;
+        if ((sp.rs_lp || sp.rs_sq) && ply + 1 <= MAX_PLY) c->rll[ply + 1] = 0;
         int four = a4 >= P4_BLOCK4, three = a4 >= P4_FLEX3 && a4 <= P4_FLEX3_2X;
         int defend = d4 >= P4_FLEX3;   // 相手の三・四の点をふさぐ
         int trivial = a4 < P4_FLEX2 && d4 < P4_FLEX2;
@@ -945,7 +969,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // S3: 手数の枝刈り (勝ち筋が残っている間だけ。四は残す)
         int mr_kept = 0;
         for (int k = 0; k < mr_nk; k++) mr_kept |= mr_k[k] == q;
-        if (searched > 0 && best > -SCORE_WIN_MIN && (!four || sp.rs_mcx || nar) && !mr_kept && !(l2 && (sp.rs_l2m & 1)) && !(mcdk && d4 >= mcdk) && !(hm_keep && a4 >= hm_keep) && !(trk && trm[ply][q])) {
+        if (searched > 0 && best > -SCORE_WIN_MIN && (!four || sp.rs_mcx || nar) && !mr_kept && !(l2 && (sp.rs_l2m & 1)) && !(mcdk && d4 >= mcdk) && !(hm_keep && a4 >= hm_keep) && !(trk && trm[ply][q]) && !(q == sqmv && (sp.rs_sqm & 2))) {
             if (searched >= mcp_lim && sp.rs_l2 && (sp.rs_l2m & 1)) { rs_stat[4]++; continue; }   // 案 EV: 後ろの VCF の脅しを残すため 1 手ずつ見る
             if (searched >= mcp_lim) {
                 // ここから先の四でない手はすべて読まない (searched と best は減らない)。残りを四だけに詰めて、
@@ -956,7 +980,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     int qj = list[j].pos;
                     int kept = 0;
                     for (int k = 0; k < mr_nk; k++) kept |= mr_k[k] == qj;
-                    if (kept || (b->pat4[me][qj] >= P4_BLOCK4 && !sp.rs_mcx && !nar) || (mcdk && b->pat4[op][qj] >= mcdk) || (hm_keep && b->pat4[me][qj] >= hm_keep) || (trk && trm[ply][qj])) { list[w++] = list[j]; continue; }   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
+                    if (kept || (b->pat4[me][qj] >= P4_BLOCK4 && !sp.rs_mcx && !nar) || (mcdk && b->pat4[op][qj] >= mcdk) || (hm_keep && b->pat4[me][qj] >= hm_keep) || (trk && trm[ply][qj]) || (qj == sqmv && (sp.rs_sqm & 2))) { list[w++] = list[j]; continue; }   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
                     // 案 IU (16.82): 手数で切る手でも、打った後の静的評価が alpha + rs_mr より上 (意外に良さそう) なら、rs_mrn 手まで残して読む
                     if (mr_on && mr_left > 0 && !(restricted(b, me) && board_is_forbidden(b, qj))) {
                         BoardSums ls;
@@ -1209,6 +1233,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 案 RD (16.54): 根 (と根の子、rs_rdefp) では、相手の形が rs_rdef 以上の点をふさぐ手を削らない
             // (崩れた手の 23/37 で Rapfi の手は相手の三・四の点をふさぐ手、G2 の手は 9/37。後ろに並ぶ受けの手が削られて値が低く見える)
             if (sp.rs_rdef && ply <= sp.rs_rdefp && d4 >= sp.rs_rdef) r = 0;
+            if (q == sqmv && (sp.rs_sqm & 1)) r = 0;   // 案 MY
             // 案 IL (16.73): 延長は読み直しの時だけ。延長する手 (三) の削った読みは延長なしの深さから削り、alpha を超えたときだけ延長した深さで読み直す。
             // 争いに関係しない三 (多くの三) の延長の分を払わずに済む (IB と同じく「値を見てから深さを決める」型)
             if (sp.rs_xe && ext > 0 && !is_pv && !four && r + ext <= nd - RSU) r += ext, rs_stat[12]++;
@@ -1376,6 +1401,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (tr_on[ply + 1]) TRP("V ply %d v %d a %d best %d\n", ply, v, alpha, best), tr_vis = 1;
 #endif
         searched++;
+        if (sp.rs_sq && v <= alpha && ply + 1 <= MAX_PLY && c->rll[ply + 1] >= 2) {   // 案 MY: 反駁された兄弟の手の読み筋を覚える (最新のもの)
+            int nl = c->rll[ply + 1] > 8 ? 8 : c->rll[ply + 1];
+            for (int k = 0; k < nl; k++) c->sq[ply][k] = c->rl[ply + 1][k];
+            c->sqn[ply] = (uint8_t)nl;
+        }
         if ((sp.rs_ia || sp.rs_le) && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) refu = c->cbest[ply + 1];   // 案 IA: 1 手目の反駁
         if (sp.rs_lp && searched == 1 && v <= alpha && ply + 1 <= MAX_PLY) {   // 案 LP: 1 手目の反駁の読み筋
             nzl = c->rll[ply + 1] < sp.rs_lpn ? c->rll[ply + 1] : sp.rs_lpn;
@@ -1391,7 +1421,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 #endif
         if (v > best) {
             best = v;
-            if (sp.rs_lp && ply <= MAX_PLY) {   // 案 LP: PV でない節点も最善の読み筋を残す
+            if ((sp.rs_lp || sp.rs_sq) && ply <= MAX_PLY) {   // 案 LP: PV でない節点も最善の読み筋を残す
                 int n1 = ply + 1 <= MAX_PLY ? c->rll[ply + 1] : 0;
                 if (n1 > 7) n1 = 7;
                 c->rl[ply][0] = (int16_t)q;
