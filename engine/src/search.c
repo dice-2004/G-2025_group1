@@ -341,7 +341,7 @@ static inline int threat_rest(const int16_t *cnt) {
 }
 
 // 手番 me、空点の集計 vsum / p4cnt の局面の評価 (bmv_me / bmv_op は盤 b を見る)
-static inline int evaluate_sums(const Board *b, int me, const int32_t *vsum, const int16_t (*p4cnt)[P4_COUNT]) {
+static inline int evaluate_sums_raw(const Board *b, int me, const int32_t *vsum, const int16_t (*p4cnt)[P4_COUNT]) {
     int op = opp_color(me);
     const EvalParams *w = &g_eval_params;
     int osc = w->opp_scale;
@@ -439,6 +439,19 @@ static inline int evaluate_sums(const Board *b, int me, const int32_t *vsum, con
     if (v > 20000) v = 20000;
     if (v < -20000) v = -20000;
     return (int)v;
+}
+
+// 案 MU (16.125): G2 は自分の攻め (三) を好み、相手の伸びる点を先に取らない (16.124)。G2 の評価式を入れた Rapfi も三を好むので評価の形から来る (16.125)。
+// 手番側の和と相手側の和の扱いの差 (opp_scale 49/64・手番別の脅威の加点) を、色を入れ替えた評価との差の半分で消し、手番の点は定数 symt で残す。sym % だけ混ぜる
+static inline int evaluate_sums(const Board *b, int me, const int32_t *vsum, const int16_t (*p4cnt)[P4_COUNT]) {
+    int v = evaluate_sums_raw(b, me, vsum, p4cnt);
+    const EvalParams *w = &g_eval_params;
+    if (w->sym && v > -15000 && v < 15000) {
+        int vo = evaluate_sums_raw(b, opp_color(me), vsum, p4cnt);
+        int s = (v - vo) / 2 + w->symt;
+        v = (v * (100 - w->sym) + s * w->sym) / 100;
+    }
+    return v;
 }
 
 int evaluate(const Board *b) {
@@ -1139,6 +1152,8 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "bmv_op")) g_eval_params.bmv_op = (int)v;
     else if (!strcmp(name, "cross")) g_eval_params.cross = (int)v;
     else if (!strcmp(name, "tempo")) g_eval_params.tempo = (int)v;
+    else if (!strcmp(name, "sym")) g_eval_params.sym = (int)v;
+    else if (!strcmp(name, "symt")) g_eval_params.symt = (int)v;
     else if (!strcmp(name, "table")) g_eval_params.use_table = (int)v;
     else if (!strcmp(name, "race")) g_eval_params.race = (int)v;
     else if (!strcmp(name, "cnt_f3_me")) g_eval_params.cnt_f3_me = (int)v;
