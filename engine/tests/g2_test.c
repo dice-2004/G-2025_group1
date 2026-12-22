@@ -356,6 +356,104 @@ static int evalmoves(Rule rule) {
     return 0;
 }
 
+
+// 15.64 の振るい: 静かな局面の小さな優劣を「その場の計算」で見分けられるか。各行 "手順<TAB>手A<TAB>手B" の 2 手について、
+// 打った後の静的評価・熱い点の交換 (K 手) の後の評価・守りに要る手数 (被覆数)・温度を打った側から出す
+static int pf_legal(Board *b, int q) {
+    return !(board_side(b) == BLACK && rule_has_forbidden(&b->rule) && board_is_forbidden(b, q));
+}
+static int pf_hot(Board *b, int *tmp) {   // 手番側の熱い点 (自分の値 + 相手の値が最大の点)
+    int s = board_side(b), o = opp_color(s), bq = -1, bv = -1;
+    for (int q = 0; q < NCELL; q++) {
+        if (b->cell[q] != EMPTY || !b->near[q]) continue;
+        int v = g_cell_value[s][board_pidx(b, s, q)] + g_cell_value[o][board_pidx(b, o, q)];
+        if (v > bv && pf_legal(b, q)) bv = v, bq = q;
+    }
+    if (tmp) *tmp = bv;
+    return bq;
+}
+static int pf_xq(Board *b, int K) {   // 手番側から見た、熱い点を K 手交換した後の評価
+    int made = 0;
+    for (int k = 0; k < K; k++) {
+        int s = board_side(b), o = opp_color(s);
+        if (b->p4cnt[s][P4_FIVE] || b->p4cnt[o][P4_FIVE] || b->p4cnt[s][P4_FLEX4]) break;
+        int q = pf_hot(b, NULL);
+        if (q < 0) break;
+        board_move(b, q);
+        made++;
+    }
+    int v = evaluate(b);
+    if (made & 1) v = -v;
+    for (int k = 0; k < made; k++) board_undo(b);
+    return v;
+}
+static int pf_cover(Board *b, int c) {   // 色 c の「相手の石がなく自分の石 2 個以上の 5 マスの窓」を全部つぶす点の数 (欲張り法)
+    static const int D[4][2] = {{1, 0}, {0, 1}, {1, 1}, {1, -1}};
+    int o = opp_color(c), nw = 0;
+    static int win[1200][5];
+    static char alive[1200];
+    for (int d = 0; d < 4; d++)
+        for (int y = 0; y < b->size; y++)
+            for (int x = 0; x < b->size; x++) {
+                int ex = x + 4 * D[d][0], ey = y + 4 * D[d][1];
+                if (ex < 0 || ey < 0 || ex >= b->size || ey >= b->size) continue;
+                int own = 0, bad = 0;
+                for (int i = 0; i < 5; i++) {
+                    int q = to_pos(x + i * D[d][0], y + i * D[d][1]);
+                    if (b->cell[q] == o) bad = 1;
+                    else if (b->cell[q] == c) own++;
+                    win[nw][i] = q;
+                }
+                if (!bad && own >= 2) alive[nw++] = 1;
+            }
+    int picks = 0;
+    static int cnt[NCELL];
+    for (;;) {
+        memset(cnt, 0, sizeof cnt);
+        int any = 0;
+        for (int w = 0; w < nw; w++)
+            if (alive[w]) { any = 1; for (int i = 0; i < 5; i++) if (b->cell[win[w][i]] == EMPTY) cnt[win[w][i]]++; }
+        if (!any) break;
+        int bq = -1, bc = 0;
+        for (int q = 0; q < NCELL; q++) if (cnt[q] > bc) bc = cnt[q], bq = q;
+        if (bq < 0) break;
+        for (int w = 0; w < nw; w++)
+            if (alive[w]) for (int i = 0; i < 5; i++) if (win[w][i] == bq) { alive[w] = 0; break; }
+        picks++;
+    }
+    return picks;
+}
+static int pairfeat(Rule rule) {
+    static Board b;
+    char line[8192];
+    pattern_init(&rule);
+    while (fgets(line, sizeof line, stdin)) {
+        char *t1 = strchr(line, '\t');
+        if (!t1) continue;
+        *t1++ = 0;
+        board_init(&b, 15, &rule);
+        char *s = line;
+        int x, y, k;
+        while (sscanf(s, " %d,%d%n", &x, &y, &k) == 2) { board_move(&b, to_pos(x, y)); s += k; }
+        s = t1;
+        for (int m = 0; m < 2; m++) {
+            if (sscanf(s, " %d,%d%n", &x, &y, &k) != 2) break;
+            s += k;
+            while (*s == '\t' || *s == ' ') s++;
+            int me = board_side(&b), op = opp_color(me), tmp;
+            board_move(&b, to_pos(x, y));
+            int st = -evaluate(&b), x2 = -pf_xq(&b, 2), x4 = -pf_xq(&b, 4);
+            int cm = pf_cover(&b, me), co = pf_cover(&b, op);
+            pf_hot(&b, &tmp);   // 相手 (次の手番) の温度
+            board_undo(&b);
+            printf("%s%d %d %d %d %d %d", m ? "\t" : "", st, x2, x4, cm, co, tmp);
+        }
+        printf("\n");
+        fflush(stdout);
+    }
+    return 0;
+}
+
 // 実現確率の当てはめ用: 各行の局面で、近くの空点ごとに「x,y 自分の形 相手の形 相手の直前手との距離 並び 自分の直前手との距離 並び」を出す
 static int candfeat(Rule rule) {
     static Board b;
@@ -790,6 +888,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "features")) return features(rule);
     if (!strcmp(argv[1], "lambda3")) return lambda3(rule, argc > 3 ? atoi(argv[3]) : 20, argc > 4 ? atoi(argv[4]) : 400);
     if (!strcmp(argv[1], "evalmoves")) return evalmoves(rule);
+    if (!strcmp(argv[1], "pairfeat")) return pairfeat(rule);
     if (!strcmp(argv[1], "candfeat")) return candfeat(rule);
     if (!strcmp(argv[1], "moverank")) return moverank(rule);
     if (!strcmp(argv[1], "polfeat")) return polfeat(rule);
