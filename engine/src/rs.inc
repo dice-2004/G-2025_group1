@@ -215,6 +215,29 @@ static int16_t rs_rf3[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf3: 3 �
 static int16_t rs_rf4[MAX_THREADS][3][82][P4_COUNT][P4_COUNT];   // rs_rf4: 4 手前 (自分の前の前の手) からのずれ
 // 案 DK: 盤が込み合ってから (石が rs_qlp 個以上) だけ、葉で近くの四の静止探索を rs_qlq 手まで読む (0 = 使わない)
 #define RS_QL (sp.rs_qlp && b->nmoves >= sp.rs_qlp ? sp.rs_qlq : sp.rs_ql)
+
+// 案 XQ (15.64): 葉の「その場の計算」。手番側から見た、熱い点 (自分の値 + 相手の値が最大の点) を交互に K 手打った後の静的評価。
+// 静かな局面の小さな優劣は、次に誰が一番大きい点を取るかで決まることが多いので、静的評価の代わりに短い交換の先の値を見る
+static int rs_xq_val(Board *b, int K) {
+    int made = 0;
+    for (int k = 0; k < K; k++) {
+        int s = board_side(b), o = opp_color(s), bq = -1, bv = -1;
+        if (b->p4cnt[s][P4_FIVE] || b->p4cnt[o][P4_FIVE] || b->p4cnt[s][P4_FLEX4]) break;
+        int fb = s == BLACK && rule_has_forbidden(&b->rule);
+        for (int q = 0; q < NCELL; q++) {
+            if (b->cell[q] != EMPTY || !b->near[q]) continue;
+            int v = g_cell_value[s][board_pidx(b, s, q)] + g_cell_value[o][board_pidx(b, o, q)];
+            if (v > bv && !(fb && board_is_forbidden(b, q))) bv = v, bq = q;
+        }
+        if (bq < 0) break;
+        board_move(b, bq);
+        made++;
+    }
+    int v = evaluate(b);
+    if (made & 1) v = -v;
+    for (int k = 0; k < made; k++) board_undo(b);
+    return v;
+}
 #define RS_COL (sp.rs_rcol ? 1 : me)   // 案 BQ: 黒白で表を共有する
 #define RS_SH (sp.rs_rshare & 1 ? 0 : c->id)   // 案 BI: 位置によらない履歴をスレッド間で共有
 #define RS_SHC (sp.rs_rshare & 2 ? 0 : c->id)  // 案 BI: 位置つきの応手の履歴も共有
@@ -1402,6 +1425,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                         // 根の側は偶数の手数で打つ。ev はこの葉の手番 (相手 op) から見た値なので、根の側が打った手 (ply が偶数) なら ev を上げる
                         if (sp.rs_lvr) ev += (ply & 1) ? -sp.rs_lvr : sp.rs_lvr;
                     }
+                }
+                // 案 XQ (15.64): 葉の値を、熱い点の短い交換の先の値と混ぜる。窓の近くの葉だけ (rs_xqm、二段の評価 = 案 TT)
+                if (sp.rs_xq && (!sp.rs_xqm || (ev > -beta - sp.rs_xqm && ev < -alpha + sp.rs_xqm))) {
+                    board_move(b, q);
+                    int xv = rs_xq_val(b, sp.rs_xq);
+                    board_undo(b);
+                    ev = (ev * (100 - sp.rs_xqw) + xv * sp.rs_xqw) / 100;
                 }
                 // 案 ER: 揺れる葉の延長。打った後に三以上を作れる点が両方合わせて rs_vol 点以上ある「揺れる」局面は、
                 // 静的評価が当てにならないので、葉で止めずに 1 手読む (rs_volpv = 1 なら PV の上だけ)
