@@ -627,9 +627,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     // 今の兄弟の下でも p+1 手目から今の手数の 1 手前までが L と同じなら、L の次の手 (たいていは相手の反駁への自分の受け) を置換表の手の次に読み、削り・手数の枝刈りから外す。
     // G2 だけが間違える局面では、正しい手の後の相手の応手への正しい受けが 2 手先で削られて読み直されない (16.128 の 1・2)。兄弟の読みではその受けが分かっていることを使う
     int sqmv = -1;
-    if (sp.rs_sq && ply >= 3) {
+    if (sp.rs_sq && ply >= 3 && (!(sp.rs_sqm & 8) || ((ply & 1) ? op : me) == BLACK)) {   // rs_sqm ビット 8: 根が黒の読みだけ
         for (int pp = ply - 2; pp >= 1 && pp >= ply - 1 - sp.rs_sqk; pp--) {
-            int k = ply - pp - 1, ok = c->sqn[pp] > k;
+            int k = ply - pp - 1, ok = c->sqn[pp] > k && (!(sp.rs_sqm & 4) || (k & 1));   // rs_sqm ビット 4: 反駁された側の受け (k が奇数) だけ
             for (int j = 0; j < k && ok; j++) ok = b->moves[b->nmoves - k + j] == c->sq[pp][j];
             if (ok && b->cell[c->sq[pp][k]] == EMPTY) { sqmv = c->sq[pp][k]; break; }
         }
