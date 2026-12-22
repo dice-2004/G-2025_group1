@@ -695,6 +695,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     // rs_mepc: 根の手番の色で使い分ける (ビット 1: 根が黒のとき、2: 根が白のとき、0 = 両方)。3 秒で黒番だけ 3 回続けて +14 前後、白番は −13〜+3.5 (16.110)
     // rs_mepw: 根が白のときの P (0 = rs_mep と同じ)。白番は根に近いところの広さがもっと要るかを確かめる (16.112)
     int mep = (sp.rs_mepw && ((ply & 1) ? op : me) == WHITE) ? sp.rs_mepw : sp.rs_mep;
+    // 案 MW (16.126): 細くし始める深さを色ではなく根の側の形勢で決める。根の alpha が rs_mvt より上 (攻めている) なら rs_mva、-rs_mvt より下 (受けている) なら rs_mvd (0 = 色のまま)
+    if (sp.rs_mvt && mep && c->ralpha > -SCORE_WIN_MIN && c->ralpha < SCORE_WIN_MIN) {
+        if (c->ralpha > sp.rs_mvt && sp.rs_mva) mep = sp.rs_mva;
+        else if (c->ralpha < -sp.rs_mvt && sp.rs_mvd) mep = sp.rs_mvd;
+    }
     // 案 MM (16.114): 根の反復の深さが rs_mepk を超えたら、rs_meps 段ごとに P を 1 手遅らせる (持ち時間が長いほど根に近い広いところを深く取る)
     if (mep && sp.rs_mepk && c->root_depth > sp.rs_mepk) mep += (c->root_depth - sp.rs_mepk) / sp.rs_meps;
     int nar = mep && ply >= mep && !((sp.rs_mepm & 1) && is_pv) &&
