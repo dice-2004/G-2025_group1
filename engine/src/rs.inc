@@ -1234,6 +1234,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // (崩れた手の 23/37 で Rapfi の手は相手の三・四の点をふさぐ手、G2 の手は 9/37。後ろに並ぶ受けの手が削られて値が低く見える)
             if (sp.rs_rdef && ply <= sp.rs_rdefp && d4 >= sp.rs_rdef) r = 0;
             if (q == sqmv && (sp.rs_sqm & 1)) r = 0;   // 案 MY
+            // 案 NA (16.130): 直前の相手の手 prev と同じ線の 4 マス以内で、相手の形 (pat4) が rs_anst 以上の点 = prev への直接の受けは rs_ans/4 段少なく削る。
+            // G2 だけの悪手では「相手の応手 X への正しい受け」が 2 手先で削られて読み直されない (16.128)
+            if (sp.rs_ans && r > 0 && prev >= 0 && !four && d4 >= sp.rs_anst) {
+                int dx = pos_x(q) - pos_x(prev), dy = pos_y(q) - pos_y(prev);
+                if (dx < 0) dx = -dx;
+                if (dy < 0) dy = -dy;
+                if ((dx == 0 || dy == 0 || dx == dy) && (dx > dy ? dx : dy) <= 4) { r -= sp.rs_ans; if (r < 0) r = 0; rs_stat[12]++; }
+            }
             // 案 IL (16.73): 延長は読み直しの時だけ。延長する手 (三) の削った読みは延長なしの深さから削り、alpha を超えたときだけ延長した深さで読み直す。
             // 争いに関係しない三 (多くの三) の延長の分を払わずに済む (IB と同じく「値を見てから深さを決める」型)
             if (sp.rs_xe && ext > 0 && !is_pv && !four && r + ext <= nd - RSU) r += ext, rs_stat[12]++;
