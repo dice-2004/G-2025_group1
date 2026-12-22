@@ -67,6 +67,7 @@ typedef struct {
     int bmv_me, bmv_op;
     int cont, cont_th;          // 案 DJ: 自分も相手も pat4 が cont_th 以上の空点 (取り合いの点) の数 × cont を手番側に足す (0 = 使わない。手で決める値)
     int race_own[EVAL_RACE_LEVELS], race_opp[EVAL_RACE_LEVELS];
+    int sym, symt;   // 案 MU (16.125): 手番によらない評価を sym % 混ぜる。(手番側から見た評価 − 色を入れ替えて相手を手番とした評価) / 2 + symt (手番の点を定数で残す)
 } EvalParams;
 
 // 空点の値の補正 (tests/tune_table.py で作る eval_table.c)。pidx は 4 方向のパターンを小さい順に並べた組
