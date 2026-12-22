@@ -3,6 +3,47 @@
 > 2026-12-06 注: 12-04 の再測定の後、既定の探索は変わっていない (追加はすべて既定無効、`g2-test speed renju 8` で同じ木を確認) ので再対戦していない。
 > 同じ日の完成条件の物差し (swing22 両色、Rapfi NNUE 3 秒、176 局) は 16/176 (黒 8/88・白 8/88)。花月の白番の負けは 6 手目までの白の手では避けられない (THINKING_LOG 15.11)。
 
+## 2026-12-22 G2 が白番で打てる Rapfi NNUE のサイト探し (打ち切り、THINKING_LOG 15.58)
+
+普通の利用者として打てる公開ページに限って探した (ログイン・制限の回避が要るものは除外)。見つからなかったので打ち切る。
+
+| 候補 | 結果 |
+|---|---|
+| gomocalc (Rapfi NNUE、元の物差し) | 元の構成に戻っていない。サイトの service worker が読み込む `precache-manifest.*.js` が Cloudflare 522 (相手のサーバーが応答しない) で、service worker の登録に失敗する。gomoku-calculator の README によると、service worker が使えないときは NNUE なしの予備のエンジン (`build/fallback`) になる。サイト側の故障で、こちらの環境の問題ではない。直れば 12-12 と同じ条件で測れる。 |
+| playgonu Champion (Rapfi、WASM) | 「Play White · Second」を選んでも、Champion を選ぶと人間の黒番 (先手) に戻る (紹介文も「You play Black and move first」)。G2 の白番は打てない。 |
+| Web 検索 (英語・中国語、「Rapfi」「NNUE」「Gomoku Calculator」の Web 版・写し) | 公開されている Rapfi NNUE の Web 版は gomocalc のほかに見つからない。gomoku-calculator のソースの写しはあるが、動いているサイトは見つからない。trygomoku・gomokuonline・playgomokuonline は自前の探索 (T1 として既に測っている)。 |
+
+- 白番の代わりの材料 (サイトの結果ではない): 互角開局の Rapfi NNUE 3 秒で G2 の白番 7.5/88 (12-12 は 1/88)、NNUE 10 秒は docs/benchmarks/2026-12-21_current.md。
+
+## 2026-12-22 再測定 (claude/dev 9c64d2b、既定 = MJ ほか。THINKING_LOG 15.57)
+
+12-12 と同じ設定 (Champion はサイト 5 秒・G2 5 秒、Pro・T1 は G2 3 秒。1 スレッド、2 並列)。棋譜は [games_2026-12-22/](./games_2026-12-22/)。
+**gomocalc は測れなかった**: サイトの更新で、読み込み後にエンジンが自動で初期化されなくなった。初期化を呼べば動くが、読み込まれるのは `build/fallback/rapfi-multi` で、12-12 の既定の NNUE 設定 (mix9svq) は「Failed to load config」で読めない (同じ Chrome 158 の 2 つの実行ファイルで同じ)。12-12 と同じ相手にならないので対局を見送り、ハーネスも変えていない。
+playgomokuonline 連珠の 1 局はハーネスのエラーで除外。
+
+| サイト | 難易度 | ルール | G2 の勝-分-敗 | 黒番 | 白番 | 平均手数 | G2 の平均思考(秒) | 備考 |
+|---|---|---|---|---|---|---|---|---|
+| gomokuonline | expert | freestyle | 4-0-0 | 4-0-0 | - | 33 | 0.20 | エンジンは黒 |
+| gonu | champion | freestyle | 2-0-2 | 2-0-2 | - | 54 | 2.03 | エンジンは黒 |
+| gonu | champion | renju | 4-0-0 | 4-0-0 | - | 40 | 1.22 | エンジンは黒 |
+| gonu | pro | freestyle | 8-0-0 | 4-0-0 | 4-0-0 | 44 | 0.76 | 先後両方 |
+| gonu | pro | renju | 8-0-0 | 4-0-0 | 4-0-0 | 46 | 0.62 | 先後両方 |
+| playgomokuonline | 10 | freestyle | 4-0-0 | 2-0-0 | 2-0-0 | 22 | 0.54 | 先後両方 |
+| playgomokuonline | 10 | renju | 2-0-1 | 1-0-0 | 1-0-1 | 30 | 0.47 | 先後両方 / 審判不一致 1 / エラー 1 局を除外 |
+| trygomoku | master | freestyle | 4-0-0 | 2-0-0 | 2-0-0 | 32 | 0.48 | 先後両方 |
+| trygomoku | master | renju | 2-0-2 | 2-0-0 | 0-0-2 | 28 | 0.71 | 先後両方 / 審判不一致 2 |
+
+| 相手 | 12-12 | 12-22 | 12-22 の黒番 | 12-22 の白番 |
+|---|---|---|---|---|
+| T1 (禁じ手の見逃しを G2 の勝ちに数える) | 19-0-0 | 19-0-0 (1 局除外) | 11-0-0 | 8-0-0 |
+| playgonu Pro | 16-0-0 | 16-0-0 | 8-0-0 | 8-0-0 |
+| playgonu Champion (Rapfi NNUE 5 秒、G2 は黒のみ) | 7-0-1 | 6-0-2 (連珠 4-0、自由 2-2) | 6-0-2 | - |
+| gomocalc 5000ms / 500ms (Rapfi NNUE) | 8-0-8 / 18-0-22 | 測れず (上) | - | - |
+
+- T1 の白番の 3 敗は、どれも自前の審判では黒の三三 (禁じ手) で G2 の勝ちだが、サイトは黒の勝ちとした (審判不一致、12-12 と同じ扱いで G2 の勝ちに数える)。
+- Rapfi NNUE 5 秒の黒番 (Champion) は 6-0-2 (12-12 は 7-0-1)。自由ルールの 2 敗は 1 局 4 局のうちの揺れの内。
+- **白番 (前回 gomocalc で 0-28) は、gomocalc が測れないため今回は確かめられなかった。** Rapfi NNUE 相手の白番は、互角開局の 3 秒 x176 (docs/benchmarks/2026-12-21_current.md) で 7.5/88 (12-12 は 1/88)。
+
 ## 2026-12-12 再測定 (claude/dev b35a76c、既定 = rs_tact=0 + HN + IB ほか)
 
 12-08 と同じ設定 (サイト 5 秒/0.5 秒、G2 も同じ。Pro・T1 は G2 3 秒。1 スレッド、2 並列、gomocalc は 2 スレッド)。棋譜は [games_2026-12-12/](./games_2026-12-12/)。

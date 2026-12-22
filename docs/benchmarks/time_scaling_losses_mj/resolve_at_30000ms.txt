@@ -1,0 +1,17 @@
+ok(306)        5,5  bad 6,4 good 13,7  
+NG(=bad)       2,3  bad 2,3 good 4,4  
+NG(=bad)       8,2  bad 8,2 good 8,3  
+NG(=bad)       7,12  bad 7,12 good 11,8  
+ok(548)        6,7  bad 4,4 good 7,9  
+ok(=good)      5,3  bad 10,4 good 5,3  
+ok(=good)      7,9  bad 11,5 good 7,9  
+ok(181)        5,14  bad 8,11 good 2,8  
+ok(=good)      11,9  bad 9,7 good 11,9  
+ok(=good)      11,3  bad 10,2 good 11,3  
+NG(=bad)       7,8  bad 7,8 good 6,9  
+NG(=bad)       6,0  bad 6,0 good 2,0  
+NG(=bad)       9,12  bad 9,12 good 5,10  
+ok(372)        8,13  bad 5,14 good 4,14  
+ok(=good)      6,4  bad 6,3 good 6,4  
+ok(97)         2,1  bad 9,0 good 13,2  
+ok(640)        10,9  bad 6,10 good 11,7  
