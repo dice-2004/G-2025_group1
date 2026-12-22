@@ -16,6 +16,11 @@
 | ブラウザ版 | GitHub Pages https://dice-2004.github.io/G-2025_group1/ (claude/dev への push で自動ビルド・確認・公開)。対局データは Google Apps Script の記録先に自動で記録し、`engine/web/fetch_games.py` (環境変数 G2_COLLECTOR_KEY) で読み出す。2026-11-23 時点で 15 局。アーティファクト版は削除済み。[engine/web/README.md](../engine/web/README.md) |
 | 次の目標 | 完成条件 (2026-12-02 決定): 互角の開局集で Rapfi NNUE に黒番・白番それぞれ 50% 超 (サイトの開局ルールなしの白番は記録のみ)。当面は長い持ち時間 (3〜5 秒) の物差しで上げる |
 
+## 2026-12-21 今の既定 (f45cf12 = MJ) の現状値 (実行スレッド、[benchmarks/2026-12-21_current.md](./benchmarks/2026-12-21_current.md))
+- 互角開局 nb44x2・3 秒 x176: 古典 Rapfi 74.5 (42.3%、黒 36・白 38.5、約 −54 Elo、12-12 の 41.1% と揺れの内)、NNUE 10.5 (6.0%、黒 3・白 7.5、約 −480 Elo、12-12 は 3)。1 手 1.52 秒。
+- nps 162 万 (MH 184 万、−12%)、深さ 15.88 (MH 14.94)。
+- 次: 当面の目標 (古典 3 秒で 50% 超) まであと約 +54 Elo。
+
 ## 2026-12-21 案 MJ 対 MH の 10 秒の最終結果 (実行スレッド、THINKING_LOG 15.54)
 - 古典 Rapfi 10 秒・nb44x2 176 局ずつ同時: MJ 77.5 対 MH 67 (+10.5、約 1.2σ)。白番 42/88 対 33.5/88 (+8.5)、黒番 35.5 対 33.5。1 手 5.59 対 5.48 秒。MJ の既定化 (PR 110) を裏づける。
 - 次: 今の既定 (f45cf12 = MJ) を balanced 3 秒 x176 で古典 Rapfi・NNUE 相手に測り直し、docs/benchmarks に current として記録 (走行中)。
