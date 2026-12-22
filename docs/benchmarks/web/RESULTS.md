@@ -3,6 +3,18 @@
 > 2026-12-06 注: 12-04 の再測定の後、既定の探索は変わっていない (追加はすべて既定無効、`g2-test speed renju 8` で同じ木を確認) ので再対戦していない。
 > 同じ日の完成条件の物差し (swing22 両色、Rapfi NNUE 3 秒、176 局) は 16/176 (黒 8/88・白 8/88)。花月の白番の負けは 6 手目までの白の手では避けられない (THINKING_LOG 15.11)。
 
+## 2026-12-22 G2 が白番で打てる Rapfi NNUE のサイト探し (打ち切り、THINKING_LOG 15.58)
+
+普通の利用者として打てる公開ページに限って探した (ログイン・制限の回避が要るものは除外)。見つからなかったので打ち切る。
+
+| 候補 | 結果 |
+|---|---|
+| gomocalc (Rapfi NNUE、元の物差し) | 元の構成に戻っていない。サイトの service worker が読み込む `precache-manifest.*.js` が Cloudflare 522 (相手のサーバーが応答しない) で、service worker の登録に失敗する。gomoku-calculator の README によると、service worker が使えないときは NNUE なしの予備のエンジン (`build/fallback`) になる。サイト側の故障で、こちらの環境の問題ではない。直れば 12-12 と同じ条件で測れる。 |
+| playgonu Champion (Rapfi、WASM) | 「Play White · Second」を選んでも、Champion を選ぶと人間の黒番 (先手) に戻る (紹介文も「You play Black and move first」)。G2 の白番は打てない。 |
+| Web 検索 (英語・中国語、「Rapfi」「NNUE」「Gomoku Calculator」の Web 版・写し) | 公開されている Rapfi NNUE の Web 版は gomocalc のほかに見つからない。gomoku-calculator のソースの写しはあるが、動いているサイトは見つからない。trygomoku・gomokuonline・playgomokuonline は自前の探索 (T1 として既に測っている)。 |
+
+- 白番の代わりの材料 (サイトの結果ではない): 互角開局の Rapfi NNUE 3 秒で G2 の白番 7.5/88 (12-12 は 1/88)、NNUE 10 秒は docs/benchmarks/2026-12-21_current.md。
+
 ## 2026-12-22 再測定 (claude/dev 9c64d2b、既定 = MJ ほか。THINKING_LOG 15.57)
 
 12-12 と同じ設定 (Champion はサイト 5 秒・G2 5 秒、Pro・T1 は G2 3 秒。1 スレッド、2 並列)。棋譜は [games_2026-12-22/](./games_2026-12-22/)。

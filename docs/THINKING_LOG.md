@@ -4648,3 +4648,8 @@ BA + BD が効いた核は「盤の位置によらない形で覚えた実績は
 - **結果**: T1 19-0 (審判不一致 3 を含む)、playgonu Pro 16-0、Champion (Rapfi NNUE 5 秒、黒のみ) 6-0-2 (12-12 は 7-0-1)。表は docs/benchmarks/web/RESULTS.md。
   gomocalc は、読み込み後にエンジンの初期化が走らなくなっていた (ai.ready が false のまま、180 秒待ちで失敗)。`ai/initEngine` を呼ぶと動くが、読み込まれるのは `build/fallback/rapfi-multi` で、既定の NNUE 設定 (mix9svq) は「Failed to load config」で読めない。12-12 と同じ相手にならないので対局を見送り、ハーネスも変えていない。
 - **見立て**: 黒番の結果は 12-12 と同じ水準 (揺れの内)。白番は今回のサイトでは測れない。白番が良くなったかは、互角開局の NNUE 3 秒の白番 (1/88 → 7.5/88、15.54 の後の測り直し) で見るのが今の材料。gomocalc の白番をまた測るには、サイトが元の構成で動くか、別の Rapfi NNUE のサイトを探す必要がある。
+
+### 15.58 G2 が白番で打てる Rapfi NNUE のサイト探し — 見つからず打ち切り (2026-12-22)
+- **ねらい** (コーディネーター): gomocalc の代わりに、G2 が白番で打てる Rapfi NNUE の公開サイトを探す (ログイン・制限の回避が要るものは除外)。gomocalc は元の構成に戻ったかだけ確かめる。
+- **結果**: 見つからない。gomocalc は、service worker が読み込む precache-manifest が Cloudflare 522 で、service worker の登録に失敗する。gomoku-calculator の README によると、そのときは NNUE なしの予備のエンジンになる (15.57 の「mix9svq の設定が読めない」の原因)。サイト側の故障。playgonu Champion は白番を選んでも人間の黒番に戻る。Web 検索では、ほかに公開の Rapfi NNUE の Web 版はなかった。表は docs/benchmarks/web/RESULTS.md。
+- **見立て**: サイトでの白番の測定は、gomocalc が直るまでできない。白番の材料は互角開局の Rapfi NNUE (3 秒 7.5/88、10 秒は測定中) で見る。gomocalc は、次にサイト AI を測るときに直っているかを見る。
