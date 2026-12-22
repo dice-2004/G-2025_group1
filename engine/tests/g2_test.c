@@ -682,6 +682,7 @@ static int timed(Rule rule, int ms, int threads) {
           for (int t = 0; t < 3; t++) for (int g = 0; g < 6; g++) { fprintf(stderr, "KM %d %d", t, g); for (int k = 0; k < 8; k++) fprintf(stderr, " %.0f", rs_km[t][g][k]); fprintf(stderr, "\n"); }
           for (int i = 0; i < sh_np; i++) fprintf(stderr, "PS %d %d %ld\n", i, sh_ps_depth[i], sh_ps_nodes[i]);
           { extern double rs_ek[2][2][9]; for (int t = 0; t < 2; t++) for (int o = 0; o < 2; o++) { fprintf(stderr, "EK %d %d", t, o); for (int k = 0; k < 9; k++) fprintf(stderr, " %.0f", rs_ek[t][o][k]); fprintf(stderr, "\n"); } memset(rs_ek, 0, sizeof rs_ek); }
+          { extern double rs_lf[2][4][4], rs_lfo; for (int t = 0; t < 2; t++) for (int k = 0; k < 4; k++) fprintf(stderr, "LF %d %d %.0f %.0f %.0f %.0f\n", t, k, rs_lf[t][k][0], rs_lf[t][k][1], rs_lf[t][k][2], rs_lf[t][k][3]); fprintf(stderr, "LFO %.0f\n", rs_lfo); memset(rs_lf, 0, sizeof rs_lf); rs_lfo = 0; }
           rs_sh_reset(); }
         { extern double rs_hn[32][6]; for (int d = 0; d < 32; d++) if (rs_hn[d][0] > 0) fprintf(stderr, "HN %d %.0f %.0f %.0f %.0f %.0f %.1f\n", d, rs_hn[d][0], rs_hn[d][1], rs_hn[d][2], rs_hn[d][3], rs_hn[d][4], rs_hn[d][5]); memset(rs_hn, 0, sizeof rs_hn); }
 #endif

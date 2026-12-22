@@ -43,6 +43,10 @@ int rs_kmt[MAX_PLY + 4];
 // rs_ek[相手の活三あり][親の結果 0 alpha 以下 1 beta 切り][子の終わり方]: 読んだ子の数
 uint8_t sh_ek[MAX_PLY + 4];
 double rs_ek[2][2][9];
+// rs_lf[非 PV][手 0 孤立した四 (四だけで他の線に二も作らず、相手の線もふさがない) 1 ほかの四 2 三・受け 3 静かな手][0 数 1 子のノード 2 alpha を超えた 3 子が葉]、
+// rs_lfo = 一番外の孤立した四の下のノード (入れ子を数えない)、rs_lft = 全ノード (下調べ 16.132)
+double rs_lf[2][4][4], rs_lfo, rs_lft;
+static int rs_lfon[MAX_THREADS];
 #define SH_TB (1 << 22)
 static uint64_t *sh_key;
 static uint16_t *sh_st;
@@ -432,6 +436,15 @@ static inline void rs_tf_end(void) {
 }
 
 static int rs_pilot_pen = 0;   // 案 HY: 細い先読みの間だけ、置換表に残す深さを減らす (RSU 単位)
+// 案 NE: 孤立した四 q が勝ちの四か (相手が禁じ手のある黒で、止める点が禁手)。相手に禁じ手がなければ 0
+static int rs_lnf_win(Board *b, int me, int op, int q) {
+    if (!restricted(b, op)) return 0;
+    board_move(b, q);
+    int c5 = find_unique_cell(b, me, P4_FIVE), w = c5 >= 0 && !legal(b, op, c5);
+    board_undo(b);
+    return w;
+}
+
 static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, int cut) {
     Board *b = c->b;
     int me = board_side(b), op = opp_color(me);
@@ -580,12 +593,13 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int p1 = sp.rs_p1 && ply <= sp.rs_p1d ? sp.rs_p1 : 0;
     if (!is_pv && ply > 0 && alpha > -SCORE_WIN_MIN && beta < SCORE_WIN_MIN && !(p1 & 4)) {
         // S4: VCF での見切り (評価が alpha よりずっと下なら、四の静止探索だけで判断する)
-        if (sp.rs_raz && (!sp.rs_razd || depth < sp.rs_razd) && eval + sp.rs_raz * (depth + RSU) / RSU < alpha) {   // rs_razd: 浅い所 (depth < rs_razd) だけ (Rapfi の形)
+        // 案 NC (16.131): rs_razm ビット 1 = 相手に活三がある節点では見切らない (Rapfi と同じ)。rs_razq = 見切った後の四の静止探索の深さ (-1 = 葉と同じ RS_QL)
+        if (sp.rs_raz && (!sp.rs_razd || depth < sp.rs_razd) && !((sp.rs_razm & 1) && op_threat) && eval + sp.rs_raz * (depth + RSU) / RSU < alpha) {   // rs_razd: 浅い所 (depth < rs_razd) だけ (Rapfi の形)
             rs_stat[3]++;
 #ifdef G2_RDUMP
             SH(3), KM(2), sh_ek[ply < MAX_PLY + 4 ? ply : MAX_PLY + 3] = 2;
 #endif
-            return ns_ql(c, alpha, alpha + 1, ply, RS_QL, 0, 0);
+            return ns_ql(c, alpha, alpha + 1, ply, sp.rs_razq >= 0 ? sp.rs_razq : RS_QL, 0, 0);
         }
         // S4: 子の見切り (評価が beta より十分上なら読まずに返す。自分が四を続けている筋は除く)
         int chain4 = ply >= 4 && c->natt[ply - 2] == 2 && c->natt[ply - 4] == 2;
@@ -1035,6 +1049,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int four = a4 >= P4_BLOCK4, three = a4 >= P4_FLEX3 && a4 <= P4_FLEX3_2X;
         int defend = d4 >= P4_FLEX3;   // 相手の三・四の点をふさぐ
         int trivial = a4 < P4_FLEX2 && d4 < P4_FLEX2;
+        // 案 NE (16.132): 孤立した四 (四を作るだけで、ほかの 3 方向に二も作らず (pat4 がちょうど P4_BLOCK4)、相手の線もふさがない手) は、
+        // 相手が止めると自分の番に戻り、局面は「元の局面 + ほとんど働かない自分の石 + 相手の石」になる。石が増えて得をするのは相手だけなので、
+        // 元の局面の最善より良くなれない (VCF の途中の手にもならない: 四の石がほかの線の四に加われない)。非 PV (ビット 1)・PV (ビット 2) の節点で読まない。
+        // 非 PV の節点で読む手の 11%・子のノードの 11% (下調べ)。白番で相手 (黒) の止める点が禁手なら勝ちの四なので残す
+        if (sp.rs_lnf && a4 == P4_BLOCK4 && d4 < sp.rs_lnfd && (is_pv ? (sp.rs_lnf & 2) : (sp.rs_lnf & 1)) && !rs_lnf_win(b, me, op, q)) { rs_stat[12]++; continue; }
         // 案 NB (16.131): 相手に活三 (達四の点) がある節点で、四でなく、相手の達四の点のどれかと同じ線の 5 マス以内に入らない手は、
         // 打っても達四の点が残り、子で入ってすぐ負ける (G2 の木の 12%、Rapfi は 3%)。打たずに負けの値とし、読んだ手に数えない
         // (読んだ手の数で決まる削り・手数の枝刈りが、受けにならない手で進まないように)。相手が禁じ手のある黒なら達四の点が禁手かもしれないので使わない
@@ -1393,6 +1412,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 }
             }
         }
+#ifdef G2_RDUMP
+        const long lf_n0 = c->nodes;
+        const int lf_k = (a4 == P4_BLOCK4 && d4 < P4_FLEX2) ? 0 : four ? 1 : (three || defend) ? 2 : 3;
+        if (lf_k == 0) rs_lfon[c->id]++;
+#endif
         if (probe) {
 #ifdef G2_RDUMP
             rs_sh[ply + 1 < SH_P ? ply + 1 : SH_P - 1][1]++;
@@ -1526,6 +1550,11 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 }
             }
         }
+#ifdef G2_RDUMP
+        { double *lf = rs_lf[!is_pv][lf_k]; long dn = c->nodes - lf_n0;
+          lf[0]++, lf[1] += dn; if (v > alpha) lf[2]++; if (probe) lf[3]++;
+          if (lf_k == 0 && --rs_lfon[c->id] == 0) rs_lfo += dn; }
+#endif
         if (c->stop) return 0;
 #ifdef G2_TRACE
         if (tr_on[ply + 1]) TRP("V ply %d v %d a %d best %d\n", ply, v, alpha, best), tr_vis = 1;
