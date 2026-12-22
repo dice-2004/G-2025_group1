@@ -778,6 +778,23 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
               !((sp.rs_mepm & 2) && !(ply & 1)) && !((sp.rs_mepm & 4) && (ply & 1));
     // 案 MS (16.123): MG の細い節点 (nar) では、相手の形が rs_mepd 以上の点 (相手がそこに打つと活三など) をふさぐ手を手数の枝刈りから外す (HF を細い節点だけに)
     int mcdk = (nar && sp.rs_mepd) ? sp.rs_mepd : sp.rs_mcdk;
+    // 案 MX (16.127): 連珠の白の手番の細い節点では、黒の禁手の点 (三三・四四) と同じ線の 4 マス以内の手を手数の枝刈りから外す。
+    // 白の攻めは「黒の受けの点を禁手にする」静かな手を含み、細い読みではそれが手数の外に落ちる (白の自分の節点を細くすると負ける、16.111・16.126)
+    int trk = 0;
+    static uint8_t trm[MAX_PLY + 2][NCELL];
+    if (sp.rs_trp && nar && me == WHITE && restricted(b, BLACK) && (b->p4cnt[BLACK][P4_FLEX3_2X] || b->p4cnt[BLACK][P4_FLEX4]) && ply <= MAX_PLY) {
+        uint8_t *tm = trm[ply];
+        memset(tm, 0, NCELL);
+        for (int y = 0; y < b->size; y++)
+            for (int x = 0; x < b->size; x++) {
+                int f = to_pos(x, y), pf = b->pat4[BLACK][f];
+                if (b->cell[f] != EMPTY || (pf != P4_FLEX3_2X && pf != P4_FLEX4) || !board_is_forbidden(b, f)) continue;
+                for (int d = 0; d < 4; d++)
+                    for (int k = 1; k <= sp.rs_trp && k <= PAD - 1; k++) tm[f + k * DIR_OFFSET[d]] = tm[f - k * DIR_OFFSET[d]] = 1;
+                trk = 1;
+            }
+        if (trk) rs_stat[12]++;
+    }
     if (sp.rs_mcp && ply > 0 && !(p1 & 1)) {
         mcp_lim = sp.rs_ma + sp.rs_mb * depth * depth / (RSU * RSU * 10);
         if (!improving) mcp_lim = mcp_lim * 2 / 3;
@@ -871,7 +888,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     // 既定の設定では nar の節点で手数の枝刈りから外れる手 (四は nar では外れない・rs_mr・rs_mcdk/rs_mepd・HM の rs_wk・rs_l2) がなく、
     // 打ち切る条件が選ぶ手によらないので、下の S3 が残りを全部捨てるのと同じ (読む手・順番・ノード数は同じ)。細い節点の多くはここで終わる
 #ifndef G2_TRACE
-    const int nar_drop = nar && !sp.rs_mr && !sp.rs_l2 && !mcdk && !hm_keep && !sp.rs_dom && !sp.rs_lp;
+    const int nar_drop = nar && !sp.rs_mr && !sp.rs_l2 && !mcdk && !hm_keep && !sp.rs_dom && !sp.rs_lp && !trk;
 #else
     const int nar_drop = 0;   // 追跡版は S3 の記録 (P mcp) を残す
 #endif
@@ -928,7 +945,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         // S3: 手数の枝刈り (勝ち筋が残っている間だけ。四は残す)
         int mr_kept = 0;
         for (int k = 0; k < mr_nk; k++) mr_kept |= mr_k[k] == q;
-        if (searched > 0 && best > -SCORE_WIN_MIN && (!four || sp.rs_mcx || nar) && !mr_kept && !(l2 && (sp.rs_l2m & 1)) && !(mcdk && d4 >= mcdk) && !(hm_keep && a4 >= hm_keep)) {
+        if (searched > 0 && best > -SCORE_WIN_MIN && (!four || sp.rs_mcx || nar) && !mr_kept && !(l2 && (sp.rs_l2m & 1)) && !(mcdk && d4 >= mcdk) && !(hm_keep && a4 >= hm_keep) && !(trk && trm[ply][q])) {
             if (searched >= mcp_lim && sp.rs_l2 && (sp.rs_l2m & 1)) { rs_stat[4]++; continue; }   // 案 EV: 後ろの VCF の脅しを残すため 1 手ずつ見る
             if (searched >= mcp_lim) {
                 // ここから先の四でない手はすべて読まない (searched と best は減らない)。残りを四だけに詰めて、
@@ -939,7 +956,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     int qj = list[j].pos;
                     int kept = 0;
                     for (int k = 0; k < mr_nk; k++) kept |= mr_k[k] == qj;
-                    if (kept || (b->pat4[me][qj] >= P4_BLOCK4 && !sp.rs_mcx && !nar) || (mcdk && b->pat4[op][qj] >= mcdk) || (hm_keep && b->pat4[me][qj] >= hm_keep)) { list[w++] = list[j]; continue; }   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
+                    if (kept || (b->pat4[me][qj] >= P4_BLOCK4 && !sp.rs_mcx && !nar) || (mcdk && b->pat4[op][qj] >= mcdk) || (hm_keep && b->pat4[me][qj] >= hm_keep) || (trk && trm[ply][qj])) { list[w++] = list[j]; continue; }   // 案 HF: 相手の形が rs_mcdk 以上の点の受けも残す
                     // 案 IU (16.82): 手数で切る手でも、打った後の静的評価が alpha + rs_mr より上 (意外に良さそう) なら、rs_mrn 手まで残して読む
                     if (mr_on && mr_left > 0 && !(restricted(b, me) && board_is_forbidden(b, qj))) {
                         BoardSums ls;
