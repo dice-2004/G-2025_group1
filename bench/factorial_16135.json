@@ -1,0 +1,14 @@
+{
+ "about": "THINKING_LOG 16.135: 誤差の内で上向きだった既定 off のフラグ 6 個の 2^(6-1) 要因計画 (分解能 VI、32 組)。LD = NB*IE*MB*IP*IO",
+ "factors": [
+  {"name": "NB", "on": {"p_rs_dfx": "1"}},
+  {"name": "IE", "on": {"p_rs_root": "100"}},
+  {"name": "MB", "on": {"p_rs_bk": "200"}},
+  {"name": "IP", "on": {"p_rs_aw": "60"}},
+  {"name": "IO", "on": {"p_rs_cv": "400"}},
+  {"name": "LD", "on": {"p_rs_dom": "2"}}
+ ],
+ "generators": {"LD": ["NB", "IE", "MB", "IP", "IO"]},
+ "reps": 1,
+ "seed": 135
+}
