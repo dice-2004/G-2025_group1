@@ -22,7 +22,8 @@ int tr_path[64], tr_len, tr_on[MAX_PLY + 4];
 #define TR_NEXT(qq) ((void)0)
 #define TRP(...) ((void)0)
 #endif
-long rs_stat[16];   // 13 = 読み直しで alpha を超えた、14 = IB で 1 段深く、15 = IB で 1 段浅く。12 = 案 IF の ProbCut で切った節点。10 = 案 QN の null の読み、11 = 案 QN の延長。0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
+long rs_stat[16];
+long rs_etcs[8];   // 案 NF (16.133): 0 確かめた節点 1 切れる節点 2 その節点の下で読んだノード 3 そのうち実際に beta を超えた節点 4 引いた子 5 子が置換表にあった 6 確かめた節点の下のノード   // 13 = 読み直しで alpha を超えた、14 = IB で 1 段深く、15 = IB で 1 段浅く。12 = 案 IF の ProbCut で切った節点。10 = 案 QN の null の読み、11 = 案 QN の延長。0 = 節点、1 = 葉、2 = futility、3 = razoring、4 = 手数の枝刈り、5 = 削った手、6 = 読み直し
 static int16_t rs_cmh[MAX_THREADS][NCELL][NCELL];   // [スレッド][1 手前の相手の手][この手] 応手の履歴
 static int16_t rs_fuh[MAX_THREADS][NCELL][NCELL];   // [スレッド][2 手前の自分の手][この手] 続けの手の履歴 (rs_fu)
 static int16_t rs_rcm[MAX_THREADS][3][P4_COUNT][P4_COUNT][82];   // rs_rcm: 位置によらない応手の履歴 [色][自分の形][相手の形][1 手前の相手の手からのずれ] (ずれを最後にすると、よく出る形の組の分が近くに集まりキャッシュに入りやすい。17 章)
@@ -1018,6 +1019,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int tr_vis = 0;
 #endif
     int mr_done = 0, mr_k[8], mr_nk = 0;   // 案 IU: 残した手
+    int etc_done = 0, etc_hit = 0, etc_v = 0;   // 案 NF
+    long etc_n0 = 0, etc_c0 = 0;
 #ifdef G2_RDUMP
     rs_eb[eb_t][eb_d][1]++;
     SH(4), KM(3);
@@ -1061,6 +1064,37 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (top) { Move t = list[0]; list[0] = list[top]; list[top] = t; }
             if (i >= n) break;
         }
+        // 案 NF (16.133): ETC (子の局面の置換表で先に切る)。1 手目 (置換表の手) で切れなかった深い非 PV の節点で、残りの手の子の局面を置換表で引き、
+        // 子の上限 (か値) が -beta 以下 = この手の値が beta 以上なら、読まずに切る。石は増えるだけ (取りも繰り返しもない) なので、
+        // 同じ局面に別の順で着くことが多く、置換表の値をそのまま使える。延長する三は延長した深さで読んだ子だけ使う (rs_etcm ビット 1 で外す)
+        if (sp.rs_etc && !etc_done && i == (ttmove >= 0 ? 1 : 0) && !is_pv && excl < 0 && ply > 0 && depth >= sp.rs_etcd * RSU) {
+            etc_done = 1, etc_c0 = c->nodes;
+            rs_etcs[0]++;
+            int etc_q = -1;
+            for (int k = i; k < n; k++) {
+                const int q2 = list[k].pos;
+                TTData ce;
+                rs_etcs[4]++;
+                if (!tt_probe(b->hash ^ board_zobrist(me, q2), &ce)) continue;
+                rs_etcs[5]++;
+                const int a42 = b->pat4[me][q2];
+                const int need = depth - RSU + ((sp.rs_etcm & 1) ? 0 : (a42 >= P4_FLEX3 && a42 <= P4_FLEX3_2X ? sp.rs_ext3 : 0));
+                if (ce.depth < need || ce.flag == TT_LOWER) continue;
+                const int cv = -value_from_tt(ce.value, ply + 1);
+                if (cv < beta) continue;
+                if (restricted(b, me) && !legal(b, me, q2)) continue;
+                etc_hit = 1, etc_v = cv, etc_q = q2;
+                break;
+            }
+            if (etc_hit) {
+                rs_etcs[1]++;
+                etc_n0 = c->nodes;
+                if (sp.rs_etc & 2) {
+                    tt_store_w(b->hash, etc_v, etc_q, depth, TT_LOWER, ply, 0);
+                    return etc_v;
+                }
+            }
+        }
         if (i == 0 && top >= 0) {
             if (top) { Move t = list[0]; list[0] = list[top]; list[top] = t; }
         } else pick_move(list, i, n);
@@ -1074,7 +1108,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int trivial = a4 < P4_FLEX2 && d4 < P4_FLEX2;
         // 案 NE (16.132): 孤立した四 (四を作るだけで、ほかの 3 方向に二も作らず (pat4 がちょうど P4_BLOCK4)、相手の線もふさがない手) は、
         // 相手が止めると自分の番に戻り、局面は「元の局面 + ほとんど働かない自分の石 + 相手の石」になる。石が増えて得をするのは相手だけなので、
-        // 元の局面の最善より良くなれない (VCF の途中の手にもならない: 四の石がほかの線の四に加われない)。非 PV (ビット 1)・PV (ビット 2) の節点で読まない。
+        // 元の局面の最善より良くなれない、とみた。非 PV (ビット 1)・PV (ビット 2) の節点で読まない。ただし四の石は後の手で育った線の三・四に加わることがあり
+        // (VCT の勝ちの約 1% が使う、16.134)、3 秒で −11/111 だったので既定は無効 (16.132、11 月の案 N と同じ結論)。
         // 非 PV の節点で読む手の 11%・子のノードの 11% (下調べ)。白番で相手 (黒) の止める点が禁手なら勝ちの四なので残す
         if (sp.rs_lnf && a4 == P4_BLOCK4 && d4 < sp.rs_lnfd && (is_pv ? (sp.rs_lnf & 2) : (sp.rs_lnf & 1)) && !rs_lnf_win(b, me, op, q)) { rs_stat[12]++; continue; }
         // 案 NB (16.131): 相手に活三 (達四の点) がある節点で、四でなく、相手の達四の点のどれかと同じ線の 5 マス以内に入らない手は、
@@ -1706,6 +1741,10 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (ply < MAX_PLY + 4) sh_ek[ply] = best >= beta ? 5 : best <= alpha0 ? 6 : 7;
     }
 #endif
+    if (etc_done) {   // 案 NF: 数えるだけのとき
+        rs_etcs[6] += c->nodes - etc_c0;
+        if (etc_hit) rs_etcs[2] += c->nodes - etc_n0, rs_etcs[3] += best >= beta;
+    }
     int flag = best >= beta ? TT_LOWER : (best > alpha0 ? TT_EXACT : TT_UPPER);
     int hr_st = sp.rs_sv && tthit && e.depth < depth && e.depth >= depth - sp.rs_wd && ttflag == flag && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN &&
                 best > -SCORE_WIN_MIN && best < SCORE_WIN_MIN && (best - ttv < sp.rs_sv && ttv - best < sp.rs_sv);

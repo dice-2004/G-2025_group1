@@ -203,6 +203,18 @@ static int in_locality(int q) {
     return 0;
 }
 
+// 案 NG (16.134): 孤立した四 (四を作るだけでほかの線に二も作らず (pat4 がちょうど P4_BLOCK4)、相手の二以上の線もふさがない手)。
+// 止められると同じ手番に戻り、元の局面 + 働かない自分の石 + 相手の石になる。止める点が相手 (黒) の禁手なら勝ちの四なので孤立とみない
+static int lone_four(int me, int op, int q) {
+    Board *b = D.b;
+    if (b->pat4[me][q] != P4_BLOCK4 || b->pat4[op][q] >= P4_FLEX2) return 0;
+    if (!(D.forb && op == BLACK)) return 1;
+    board_move_color(b, q, me);
+    int f = find_p4(me, P4_FIVE), w = f >= 0 && !dlegal(op, f);
+    board_undo(b);
+    return !w;
+}
+
 // 攻め側の手番の手。1 = 勝ち (*best)、-1 = 負け (手がない)、0 = ch に候補
 static int gen_or(int *ch, int *nch, int *best) {
     Board *b = D.b;
@@ -247,6 +259,7 @@ static int gen_or(int *ch, int *nch, int *best) {
         }
         int four = p4 >= P4_BLOCK4;
         if (!four && !in_locality(q)) continue;
+        if ((g_dfpn_flags & 4) && lone_four(att, def, q)) continue;   // 案 NG: 攻め側の孤立した四 (VCT の手にならない)
         if (!dlegal(att, q)) continue;
         if (n >= MAX_CH) break;
         int s = p4 * 8 + (four ? 64 : 0);
@@ -323,7 +336,7 @@ static int gen_and(int *ch, int *nch) {
     }
     for (int i = 0; i < nt; i++) {
         int q = tmp[i];
-        if (!seen[q] && !all && b->pat4[def][q] >= P4_BLOCK4) {
+        if (!seen[q] && !all && b->pat4[def][q] >= P4_BLOCK4 && !((g_dfpn_flags & 8) && lone_four(def, att, q))) {   // 案 NG: 圏の外の受け側の孤立した四は除く
             if (n >= MAX_CH) { for (int k = 0; k < n; k++) seen[ch[k]] = 0; return -1; }
             seen[q] = 1;
             ch[n++] = q;
