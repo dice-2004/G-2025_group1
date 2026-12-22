@@ -47,12 +47,35 @@ static void rs_lmr_init(void) {
     rs_lmr_ok = 1;
 }
 
+// 速さ (17.14 案 TF): 置換表の手を先に読み、それで切れたら手を生成しない。切れずに 2 手目が要るときは、その間 (置換表の手の下の読み) に
+// 履歴の表へ書いた値をこの記録から元に戻して生成し、また書き戻す。生成した時点の表と同じ値で点を付けるので、並びも読む手の順番も今と同じ (木は変わらない)。
+// 記録するのは、置換表の手を読んでいる途中の節点がある間 (rs_jn_act > 0) だけ。入れ子の節点は同じ記録を使い、外の節点が終わるまで消さない
+typedef struct { void *p; int32_t old, w; } RsJn;   // w: 4 = int (主の履歴), 2 = int16 (応手・BA・BD の表)
+static _Thread_local RsJn *rs_jn;
+static _Thread_local int rs_jn_top, rs_jn_cap, rs_jn_act;
+static void rs_jn_grow(void) {
+    int nc = rs_jn_cap ? rs_jn_cap * 2 : 4096;
+    RsJn *p = realloc(rs_jn, sizeof(RsJn) * (size_t)nc);
+    if (!p) abort();
+    rs_jn = p, rs_jn_cap = nc;
+}
+static inline void rs_jn_push(void *p, int old, int w) {
+    if (rs_jn_top == rs_jn_cap) rs_jn_grow();
+    rs_jn[rs_jn_top++] = (RsJn){p, old, w};
+}
+static void rs_jn_swap(int k) {   // 表の値と記録の値を入れ替える (後ろから順に行うと元に戻り、前から順にもう一度行うと書き戻る)
+    RsJn *e = &rs_jn[k];
+    if (e->w == 4) { int *h = e->p, t = *h; *h = e->old; e->old = t; }
+    else { int16_t *h = e->p; int t = *h; *h = (int16_t)e->old; e->old = t; }
+}
 static inline void rs_hist_add(int *h, int bonus) {
     // 上限に近いほど増えにくい加算 (値は ±2^14 程度に収まる)
+    if (rs_jn_act) rs_jn_push(h, *h, 4);
     int a = bonus < 0 ? -bonus : bonus;
     *h += bonus - *h * a / 16384;
 }
 static inline void rs_cmh_add(int16_t *h, int bonus) {
+    if (rs_jn_act) rs_jn_push(h, *h, 2);
     int a = bonus < 0 ? -bonus : bonus;
     int v = *h + bonus - *h * a / 16384;
     *h = (int16_t)(v > 32000 ? 32000 : v < -32000 ? -32000 : v);
@@ -207,7 +230,7 @@ static inline uint64_t rs_lkey(const Board *b, int prev, int me, int R) {
 static int16_t rs_defv[3][PIDX_COUNT];   // g_cell_value[c][i] * def_scale / 64 (gen_moves の守りの点と同じ値)
 static const int16_t rs_zero_row[NCELL];
 static const int16_t rs_zero_tab[P4_COUNT][P4_COUNT][82];
-static int rs_fast_on;
+static int rs_fast_on, rs_tf_on;   // rs_tf_on: 案 TF (置換表の手を先に読んで生成を遅らせる) を使うか
 // 葉の近道を広げる (止めの手の後の葉・相手に活四の点が残る葉も盤を動かさずに評価する。17 章)。評価が盤そのものを見る設定では使わない
 static int rs_p5_on;
 // 探索の始め (search_root_main) に呼ぶ。設定と評価の表が変わっていてもここで作り直す
@@ -217,6 +240,12 @@ static void rs_fast_init(void) {
     rs_fast_on = sp.rs_fast && sp.def_scale >= 0 && sp.def_scale <= 64 && !sp.policy && !sp.ohist && !sp.okill && !sp.ph && !sp.def_line && !sp.keep4 &&
                  (sp.rs_hist == 0 || sp.rs_hist == 4096) && (sp.rs_rcm == 0 || sp.rs_rcm == 4096) && (sp.rs_rfu == 0 || sp.rs_rfu == 4096) && !sp.rs_hrcm &&
                  !sp.rs_rctx && !sp.rs_rf3 && !sp.rs_rf4 && !sp.rs_rvit && !sp.rs_lz && !sp.rs_rkill && !sp.rs_fu && !sp.rs_seed && !sp.rs_seedr && !sp.rs_seedx;
+    // 案 TF: 生成の後・1 手目の前に並びを使う設定 (ProbCut・rs_po・rs_f4d・rs_only・rs_rpol・rs_gap・singular) や、表をスレッドで共有する設定では使わない
+#ifndef G2_TRACE
+    rs_tf_on = rs_fast_on && sp.rs_tf > 0 && !sp.rs_pc && !sp.rs_po && !sp.rs_f4d && !sp.rs_only && !sp.rs_rpol && !sp.rs_gap && !sp.rs_se && !sp.rs_rshare && !sp.rs_rcol;
+#else
+    rs_tf_on = 0;
+#endif
     if (!rs_fast_on) return;
     for (int c = BLACK; c <= WHITE; c++)
         for (int i = 0; i < PIDX_COUNT; i++) rs_defv[c][i] = (int16_t)(g_cell_value[c][i] * DEF_SCALE / 64);
@@ -318,12 +347,46 @@ static int rs_gen_fast(Ctx *c, Move *out, int me, int op, int op_threat, int ttm
     return op_threat ? rs_gen_w1(b, out, &g, top) : rs_gen_w0(b, out, &g, top);
 }
 
+// 案 TF: 置換表の手 t が rs_gen_fast の候補に入るか (入れば +2^28 で必ず最初に読まれる)
+static inline int rs_tt_cand(const Board *b, int me, int op, int op_threat, int t) {
+    if (t < 0 || t >= NCELL) return 0;
+    const int x = pos_x(t), y = pos_y(t);
+    if (x < 0 || y < 0 || x >= b->size || y >= b->size) return 0;
+    int x0, x1, y0, y1;
+    board_area(b, 2, &x0, &x1, &y0, &y1);
+    if (y < y0 || y > y1 || !(board_cand_row(b, y) >> x & 1)) return 0;
+    return !op_threat || b->pat4[me][t] >= P4_BLOCK4 || b->pat4[op][t] >= P4_BLOCK4;
+}
+// 案 TF: rs_gen_fast が作る手の数 (生成せずに手数の枝刈りで終えたときの統計 rs_stat[4] 用)
+static int rs_gen_count(const Board *b, int me, int op, int op_threat) {
+    int x0, x1, y0, y1, n = 0, left = 0;
+    board_area(b, 2, &x0, &x1, &y0, &y1);
+    if (op_threat)
+        for (int k = P4_BLOCK4; k < P4_COUNT; k++) left += b->p4cnt[me][k] + b->p4cnt[op][k];
+    for (int y = y0; y <= y1; y++) {
+        uint32_t row = board_cand_row(b, y);
+        if (!op_threat) { n += __builtin_popcount(row); continue; }
+        for (const int q0 = to_pos(0, y); row; row &= row - 1) {
+            const int q = q0 + __builtin_ctz(row), a = b->pat4[me][q], d = b->pat4[op][q];
+            if (a < P4_BLOCK4 && d < P4_BLOCK4) continue;
+            left -= (a >= P4_BLOCK4) + (d >= P4_BLOCK4);
+            n++;
+            if (left <= 0) return n;
+        }
+    }
+    return n;
+}
+static inline void rs_tf_end(void) {
+    if (--rs_jn_act == 0) rs_jn_top = 0;
+}
+
 static int rs_pilot_pen = 0;   // 案 HY: 細い先読みの間だけ、置換表に残す深さを減らす (RSU 単位)
 static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, int cut) {
     Board *b = c->b;
     int me = board_side(b), op = opp_color(me);
     c->pvlen[ply] = 0;
     if (ply <= MAX_PLY) c->rll[ply] = 0;
+    if (ply == 1) rs_jn_act = rs_jn_top = 0;   // 案 TF: 根の手ごとに記録を空に (止めて抜けた節点の分を残さない)
     if (TR_HERE) TRP("N it %d ply %d d %d a %d b %d pv %d cut %d ex %d\n", c->root_depth, ply, depth, alpha, beta, is_pv, cut, ply < MAX_PLY ? c->excl[ply] : -1);
     // 葉: 近くの四の静止探索 (相手の五は止めてから)
     if (depth <= 0 && !b->p4cnt[op][P4_FIVE]) {
@@ -557,7 +620,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int lastown0 = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
     // 速さ: 既定の設定では手の生成と履歴の点を 1 回の繰り返しで (rs_gen_fast)。top = 最初に読む手の番号 (-1 = pick_move で選ぶ)
     int top = -1, fast = rs_fast_on && b->nmoves >= 2 && !tzon;   // 案 EX の節点 (tzon) は前の作りで生成
-    int n = fast ? rs_gen_fast(c, list, me, op, op_threat, ttmove, ply, prev, lastown0, &top) : gen_moves(c, list, me, op, op_threat, ttmove, ply, 0, tzon);
+    // 案 TF (17.14): 置換表の手が候補に入る節点では、生成せずに置換表の手を先に読む (n = 2 は仮。2 手目の前に本当に生成する)
+    int tf = 0, tf_mark = 0, tf_k0 = -2, tf_k1 = -2, n;
+    if (fast && rs_tf_on && ttmove >= 0 && excl < 0 && ply > 0 && ply < MAX_PLY && depth <= sp.rs_tf * RSU && rs_tt_cand(b, me, op, op_threat, ttmove)) {
+        tf = 1, tf_mark = rs_jn_top, rs_jn_act++;
+        tf_k0 = c->killer[ply][0], tf_k1 = c->killer[ply][1];
+        list[0].pos = ttmove, list[0].score = 1 << 28, list[0].value = 0;
+        n = 2, top = 0;
+    } else n = fast ? rs_gen_fast(c, list, me, op, op_threat, ttmove, ply, prev, lastown0, &top) : gen_moves(c, list, me, op, op_threat, ttmove, ply, 0, tzon);
     if (b43) tzon = 0;   // 案 MC: 生成だけ絞る
     if (!fast && sp.rs_hist && prev >= 0) {
         // S5: 1 手前の相手の手への応手の履歴を並べ方に足す
@@ -792,7 +862,32 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (eb_t == 2) { rs_hn[eb_d][0]++; rs_hn[eb_d][1] += tthit; rs_hn[eb_d][2] += hm_lim < (1 << 30); if (tthit) rs_hn[eb_d][5] += (double)(depth - e.depth) / RSU; }
 #endif
     int lastown = b->nmoves >= 2 ? b->moves[b->nmoves - 2] : -1;
+    // 速さ (17.14): 細い節点 (案 MG の nar) で手数の枝刈りの手数に達したら、残りの手を選び直さず (pick_move) 詰め直さずに (下の S3) ここで終える。
+    // 既定の設定では nar の節点で手数の枝刈りから外れる手 (四は nar では外れない・rs_mr・rs_mcdk/rs_mepd・HM の rs_wk・rs_l2) がなく、
+    // 打ち切る条件が選ぶ手によらないので、下の S3 が残りを全部捨てるのと同じ (読む手・順番・ノード数は同じ)。細い節点の多くはここで終わる
+#ifndef G2_TRACE
+    const int nar_drop = nar && !sp.rs_mr && !sp.rs_l2 && !mcdk && !hm_keep && !sp.rs_dom && !sp.rs_lp;
+#else
+    const int nar_drop = 0;   // 追跡版は S3 の記録 (P mcp) を残す
+#endif
     for (int i = 0; i < n; i++) {
+        if (nar_drop && searched >= mcp_lim && best > -SCORE_WIN_MIN) {
+            if (tf) n = rs_gen_count(b, me, op, op_threat), rs_tf_end(), tf = 0;   // 案 TF: 生成しないまま終える
+            rs_stat[4] += n - i; n = i; break;
+        }
+        if (tf && i > 0) {
+            // 案 TF: 置換表の手で切れなかった。その下の読みが書いた履歴を戻し、生成した時点と同じ表・killer で生成してから書き戻す。
+            // 1 手目 (置換表の手、+2^28 で最大) を先頭に入れ替えるのは、生成してから 1 手目を読んだときと同じ
+            for (int k = rs_jn_top - 1; k >= tf_mark; k--) rs_jn_swap(k);
+            const int k0 = c->killer[ply][0], k1 = c->killer[ply][1];
+            c->killer[ply][0] = tf_k0, c->killer[ply][1] = tf_k1;
+            n = rs_gen_fast(c, list, me, op, op_threat, ttmove, ply, prev, lastown0, &top);
+            c->killer[ply][0] = k0, c->killer[ply][1] = k1;
+            for (int k = tf_mark; k < rs_jn_top; k++) rs_jn_swap(k);
+            rs_tf_end(), tf = 0;
+            if (top) { Move t = list[0]; list[0] = list[top]; list[top] = t; }
+            if (i >= n) break;
+        }
         if (i == 0 && top >= 0) {
             if (top) { Move t = list[0]; list[0] = list[top]; list[top] = t; }
         } else pick_move(list, i, n);
@@ -1309,6 +1404,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (TR_HERE && ply < tr_len && !tr_vis) TRP("U ply %d d %d best %d bm %d,%d searched %d n %d\n", ply, depth, best, bestmove >= 0 ? pos_x(bestmove) : -1, bestmove >= 0 ? pos_y(bestmove) : -1, searched, n);
     if (TR_HERE) TRP("Z ply %d best %d bm %d,%d\n", ply, best, bestmove >= 0 ? pos_x(bestmove) : -1, bestmove >= 0 ? pos_y(bestmove) : -1);
 #endif
+    if (tf) rs_tf_end();   // 案 TF: 置換表の手で切れた (生成しなかった)
     if (searched == 0) {
         // 読める手がない (全部禁じ手か、受けがない)
         best = excl >= 0 ? alpha : op_threat ? -(SCORE_WIN - ply - 3) : sev;
