@@ -183,6 +183,8 @@ static int speed(Rule rule, int depth, int threads) {
         for (int k = 0; k < 16; k++) printf(" %d=%ld", k, rs_stat[k]);
         extern long g_rx_stat;
         printf(" rx=%ld\n", g_rx_stat);
+        extern long rs_etcs[8];
+        if (rs_etcs[0]) printf("etc: checked %ld hit %ld hit-subtree %ld hit-fh %ld probes %ld found %ld checked-subtree %ld\n", rs_etcs[0], rs_etcs[1], rs_etcs[2], rs_etcs[3], rs_etcs[4], rs_etcs[5], rs_etcs[6]);
     }
     printf("total: %d positions, nodes %ld, time %.1f ms, nps %.0f\n", npos, total_nodes, total_ms,
            total_ms > 0 ? total_nodes / total_ms * 1000 : 0);
