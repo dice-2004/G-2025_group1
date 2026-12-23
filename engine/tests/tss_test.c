@@ -46,6 +46,7 @@ static int load_moves(Board *b, char *s) {
     if (hash) *hash = 0;
     for (char *tok = strtok(s, " \t\r\n"); tok; tok = strtok(NULL, " \t\r\n")) {
         int x, y;
+        if (!strcmp(tok, "pass")) { board_pass(b); continue; }
         if (sscanf(tok, "%d,%d", &x, &y) != 2) continue;
         if (!board_on(b, x, y) || b->cell[to_pos(x, y)] != EMPTY) return -1;
         board_move(b, to_pos(x, y));
@@ -578,6 +579,44 @@ static int cmd_defend(Rule rule, long nodes, int vct) {
     return 0;
 }
 
+
+// 調査用 (15.77 案 N1): 手番側の near の空点それぞれについて、打った後に相手に VCT があるかを数える。
+// 出力: 候補数 安全 負け 不明 | 相手がパスしたら相手に VCT があるときの受けの数 (なければ -1)
+static int cmd_free(Rule rule, long nodes) {
+    static Board b;
+    char line[8192];
+    while (fgets(line, sizeof line, stdin)) {
+        board_init(&b, 15, &rule);
+        if (load_moves(&b, line) < 0) { printf("error\n"); continue; }
+        int me = board_side(&b), op = opp_color(me);
+        int nc = 0, safe = 0, lose = 0, unk = 0;
+        for (int q = 0; q < NCELL; q++) {
+            if (b.cell[q] != EMPTY || !b.near[q]) continue;
+            if (rule_has_forbidden(&b.rule) && me == BLACK && board_is_forbidden(&b, q)) continue;
+            nc++;
+            board_move(&b, q);
+            DfpnResult r;
+            int w = dfpn_vct(&b, op, nodes, 0, &r);
+            board_undo(&b);
+            if (w) lose++; else if (r.aborted) unk++; else safe++;
+        }
+        int mv[MAX_MOVES];
+        int nd = vct_defenses(&b, 10, nodes * 4, mv);
+        int c3[2] = {0, 0}, c4[2] = {0, 0};
+        for (int q = 0; q < NCELL; q++) {
+            if (b.cell[q] != EMPTY) continue;
+            for (int k = 0; k < 2; k++) {
+                int pt = b.pat4[k ? op : me][q];
+                if (pt >= P4_BLOCK4 && pt != P4_FIVE) c4[k]++;
+                else if (pt >= P4_FLEX3) c3[k]++;
+            }
+        }
+        printf("%d %d %d %d %d %d %d %d %d %d\n", nc, safe, lose, unk, nd, evaluate(&b), c3[0], c3[1], c4[0], c4[1]);
+        fflush(stdout);
+    }
+    return 0;
+}
+
 // 問題集: 1 行 1 問 "<rule> <vcf|vct> <win|nowin> [first=x,y/x,y] [depth=N] : 手 ...  # コメント"
 // fvcf_solve と tss_solve(TSS_VCF) の結果 (勝ち・初手・手順・ノード数・打ち切り) を比べる。食い違いを数えて出力
 static long fc_pos, fc_bad, fc_wins;
@@ -880,6 +919,7 @@ int main(int argc, char **argv) {
     }
     pattern_init(&rule);
     if (!strcmp(argv[1], "defend")) return cmd_defend(rule, argc > 3 ? atol(argv[3]) : 200000, 0);
+    if (!strcmp(argv[1], "free")) return cmd_free(rule, argc > 3 ? atol(argv[3]) : 100000);
     if (!strcmp(argv[1], "vctdefend")) return cmd_defend(rule, argc > 3 ? atol(argv[3]) : 1000000, 1);
     if (getenv("DFPN_VCF")) g_dfpn_vcf_nodes = atol(getenv("DFPN_VCF"));
     if (getenv("DFPN_L2")) g_dfpn_l2 = atoi(getenv("DFPN_L2"));
