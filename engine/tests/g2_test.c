@@ -785,6 +785,12 @@ static int timed(Rule rule, int ms, int threads) {
           { extern double rs_ek[2][2][9]; for (int t = 0; t < 2; t++) for (int o = 0; o < 2; o++) { fprintf(stderr, "EK %d %d", t, o); for (int k = 0; k < 9; k++) fprintf(stderr, " %.0f", rs_ek[t][o][k]); fprintf(stderr, "\n"); } memset(rs_ek, 0, sizeof rs_ek); }
           { extern double rs_lf[2][4][4], rs_lfo; for (int t = 0; t < 2; t++) for (int k = 0; k < 4; k++) fprintf(stderr, "LF %d %d %.0f %.0f %.0f %.0f\n", t, k, rs_lf[t][k][0], rs_lf[t][k][1], rs_lf[t][k][2], rs_lf[t][k][3]); fprintf(stderr, "LFO %.0f\n", rs_lfo); memset(rs_lf, 0, sizeof rs_lf); rs_lfo = 0; }
           rs_sh_reset(); }
+        { extern double rd_sv[1152][4], rd_svn, rd_tr[24][7], rd_re[8];   // 16.138 案 SV・TR・RE の計測
+          for (int k = 0; k < 1152; k++) if (rd_sv[k][0] > 0) fprintf(stderr, "SV %d %.0f %.0f %.0f %.0f\n", k, rd_sv[k][0], rd_sv[k][1], rd_sv[k][2], rd_sv[k][3]);
+          fprintf(stderr, "SVN %.0f\n", rd_svn);
+          for (int k = 0; k < 24; k++) { fprintf(stderr, "TR %d", k); for (int j = 0; j < 7; j++) fprintf(stderr, " %.3f", rd_tr[k][j]); fprintf(stderr, "\n"); }
+          fprintf(stderr, "RE"); for (int j = 0; j < 8; j++) fprintf(stderr, " %.0f", rd_re[j]); fprintf(stderr, "\n");
+          memset(rd_sv, 0, sizeof rd_sv), rd_svn = 0, memset(rd_tr, 0, sizeof rd_tr), memset(rd_re, 0, sizeof rd_re); }
         { extern double rs_hn[32][6]; for (int d = 0; d < 32; d++) if (rs_hn[d][0] > 0) fprintf(stderr, "HN %d %.0f %.0f %.0f %.0f %.0f %.1f\n", d, rs_hn[d][0], rs_hn[d][1], rs_hn[d][2], rs_hn[d][3], rs_hn[d][4], rs_hn[d][5]); memset(rs_hn, 0, sizeof rs_hn); }
 #endif
         if (getenv("G2_ORDSTAT")) {
