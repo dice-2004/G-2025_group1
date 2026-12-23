@@ -15,7 +15,8 @@
 計画ファイル (JSON):
   {"factors": [{"name": "NB", "on": {"p_rs_dfx": "1"}}, ...],   # on のときに送る INFO
    "generators": {"LD": ["NB", "IE", "MB", "IP", "IO"]},       # 一部実施: LD の水準 = 他の水準の積
-   "reps": 1, "seed": 135}
+   "reps": 1, "seed": 135,
+   "g2": "both"}                                                # "black" / "white" なら G2 がその色の升だけ (既定 both)
 generators に無い因子 (基本因子) の全組み合わせを作り、generators の因子はその積で決める
 (例: 6 因子で LD = NB*IE*MB*IP*IO なら 32 組、分解能 VI。主効果と 2 因子の交互作用が互いに交絡しない)。
 
@@ -50,6 +51,8 @@ def load_plan(path):
             sys.exit("bad generator %s = %s" % (g, src))
     plan.setdefault("reps", 1)
     plan.setdefault("seed", 1)
+    if plan.get("g2", "both") not in ("both", "black", "white"):
+        sys.exit("bad g2 side %s (both / black / white)" % plan["g2"])
     return plan
 
 
@@ -68,13 +71,16 @@ def design(plan):
 
 
 def schedule(plan, n_open):
-    """(rep, 升の順位, 升, 組) の並び。升 = 開局番号 * 2 + (0: G2 が黒, 1: G2 が白)。"""
+    """(rep, 升の順位, 升, 組) の並び。升 = 開局番号 * 2 + (0: G2 が黒, 1: G2 が白)。
+    計画の "g2" が "black" (または "white") なら、G2 がその色の升だけを打つ (升の番号はそのまま、順位は 0 から)。"""
     configs = design(plan)
     ncell = 2 * n_open
+    side = plan.get("g2", "both")
+    use = [c for c in range(ncell) if side == "both" or (c % 2 == 0) == (side == "black")]
     out = []
     for rep in range(plan["reps"]):
         rnd = random.Random("%s/%d" % (plan["seed"], rep))
-        cells = list(range(ncell))
+        cells = list(use)
         rnd.shuffle(cells)
         for rank, cell in enumerate(cells):
             order = list(range(len(configs)))
@@ -141,8 +147,8 @@ def cmd_run(args):
         print("resume: %d games done" % len(done), flush=True)
     todo = [(rep, rank, cell, ci) for rep, rank, cell, ci in sched
             if rank in ranks and job_id(rep, cell, ci, ncell, ncfg) not in done]
-    print("plan: %d configs x %d cells x %d reps; this run: %d games (cells ranks %s)" % (
-        ncfg, ncell, plan["reps"], len(todo), args.cells or "all"), flush=True)
+    print("plan: %d configs x %d cells x %d reps (G2 %s); this run: %d games (cells ranks %s)" % (
+        ncfg, len({j[2] for j in sched}), plan["reps"], plan.get("g2", "both"), len(todo), args.cells or "all"), flush=True)
     margs = argparse.Namespace(rule=args.rule, check=args.check, tc=args.tc, match_ms=0, time_factor=args.time_factor,
                                time_margin=args.time_margin, protocol_log=False)
 
