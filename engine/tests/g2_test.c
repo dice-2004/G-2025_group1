@@ -163,7 +163,7 @@ static int speed(Rule rule, int depth, int threads) {
         char *s = line;
         int x, y, k;
         while (sscanf(s, " %d,%d%n", &x, &y, &k) == 2) { board_move(&b, to_pos(x, y)); s += k; }
-        search_new_game();
+        if (!getenv("G2_KEEPGAME")) search_new_game();   // G2_KEEPGAME: 局面の間で対局の表 (履歴・案 SV の数) を消さない (1 局の続きの手のように)
         SearchLimits lim = {0};
         lim.max_depth = depth;
         if (getenv("G2_NODES")) lim.max_nodes = atol(getenv("G2_NODES")), lim.max_depth = 60;   // 決まったノード数で届いた深さを見る
@@ -188,6 +188,13 @@ static int speed(Rule rule, int depth, int threads) {
     }
     printf("total: %d positions, nodes %ld, time %.1f ms, nps %.0f\n", npos, total_nodes, total_ms,
            total_ms > 0 ? total_nodes / total_ms * 1000 : 0);
+    {   // 案 SV (16.138): 確かめた数・外れ・確かめに使ったノード (全体のノードに含まれる)
+        extern long g_sv_ver, g_sv_miss, g_sv_nodes;
+        extern void rs_sv_dump(FILE *f);
+        if (g_sv_ver && getenv("G2_SVDUMP")) rs_sv_dump(stdout);
+        if (g_sv_ver) printf("sv: verified %ld miss %ld (%.2f%%) verify-nodes %ld (%.1f%% of nodes)\n", g_sv_ver, g_sv_miss, 100.0 * g_sv_miss / g_sv_ver, g_sv_nodes,
+                             total_nodes ? 100.0 * g_sv_nodes / total_nodes : 0);
+    }
     extern long nmp_stat[4];
     if (nmp_stat[0]) printf("nmp: want %ld safe %ld tried %ld cut %ld\n", nmp_stat[0], nmp_stat[1], nmp_stat[2], nmp_stat[3]);
     extern long tvct_stat[3];
