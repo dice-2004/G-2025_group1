@@ -136,7 +136,7 @@ static int bench(Rule rule) {
 static void apply_env_params(Rule rule) {
     const char *env = getenv("G2_PARAMS");
     if (!env) return;
-    char buf[512], *save = NULL;
+    char buf[8192], *save = NULL;
     snprintf(buf, sizeof buf, "%s", env);
     for (char *t = strtok_r(buf, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
         char *eq = strchr(t, '=');
@@ -429,6 +429,7 @@ static int pairfeat(Rule rule) {
     static Board b;
     char line[8192];
     pattern_init(&rule);
+    apply_env_params(rule);   // 評価の重みを G2_PARAMS で変えて比べる (15.78 TD)
     while (fgets(line, sizeof line, stdin)) {
         char *t1 = strchr(line, '\t');
         if (!t1) continue;
