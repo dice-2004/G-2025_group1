@@ -1,0 +1,7 @@
+games 704 (352 complete blocks of 2 configs; 704 games in all) | G2 mean score 0.587 | 1% score = 7.2 Elo
+term         effect      SE         z     Elo |    black    white | G2 move s on/off
+S           -0.0327  0.0315     -1.04   -23.4 |  +0.0909  -0.1562 | 1.523 / 1.507
+(effect = score difference on - off, per game; x352 games: SE 11.1 games)
+large interactions (|z| >= 2.5): none
+selected set: (none) | model gain vs all-off +0.0000 (+0.0 Elo; biased upward by selection, confirm on new games)
+interim futility rule (all main effects < +0.5 SE): MET

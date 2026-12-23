@@ -12,3 +12,17 @@ THINKING_LOG 16.135。既定で無効のフラグ 6 個 (NB・IE・MB・IP・IO�
 mkdir -p /tmp/f16135 && cp config.json /tmp/f16135/ && gunzip -c games_16135.jsonl.gz > /tmp/f16135/games.jsonl
 python3 bench/factorial.py analyze /tmp/f16135
 ```
+
+## 確かめの対局 (2026-12-23、THINKING_LOG 16.135 の「確かめの結果」)
+
+今の既定 (c00) 対 既定 + IE + IP (c01、`p_rs_root=100` + `p_rs_aw=60`)、同じバイナリ、88 升 × 4 回 = 352 局ずつ (計画 `bench/confirm_16135.json`、seed 2135)。
+結果 212.5 対 201 (−3.3%、z −1.04) で不採用。黒番 +9.1%・白番 −15.6%。
+
+- `confirm_games_16135.jsonl.gz`: 704 局 (2 台分を job 番号でまとめたもの)。
+- `confirm_config_16135.json`: 1 台目の実行時の設定 (`args.cells` は 1 台目の範囲 0-43)。
+- `confirm_analysis_16135.txt`: `python3 bench/factorial.py analyze` の出力。
+
+```bash
+mkdir -p /tmp/c16135 && cp confirm_config_16135.json /tmp/c16135/config.json && gunzip -c confirm_games_16135.jsonl.gz > /tmp/c16135/games.jsonl
+python3 bench/factorial.py analyze /tmp/c16135
+```
