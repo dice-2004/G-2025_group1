@@ -26,3 +26,17 @@ python3 bench/factorial.py analyze /tmp/f16135
 mkdir -p /tmp/c16135 && cp confirm_config_16135.json /tmp/c16135/config.json && gunzip -c confirm_games_16135.jsonl.gz > /tmp/c16135/games.jsonl
 python3 bench/factorial.py analyze /tmp/c16135
 ```
+
+## IE を黒番だけで (2026-12-23、THINKING_LOG 16.136)
+
+G2 が黒番の升だけ (44 升 × 16 回)、今の既定 (c00) 対 既定 + `p_rs_root=100` (c01)、同じバイナリ、704 局ずつ (計画 `bench/confirm_16136.json` を reps 16 に延ばしたもの、seed 2136)。
+結果 393.5 対 412 (+2.6%、z 1.22) で不採用。
+
+- `ieblack_games_16136.jsonl.gz`: 1408 局 (2 台分を job 番号でまとめたもの)。
+- `ieblack_config_16136.json`: 1 台目の延長の実行時の設定 (reps 16、`args.cells` は 1 台目の範囲 0-21)。
+- `ieblack_analysis_16136.txt`: `python3 bench/factorial.py analyze` の出力。
+
+```bash
+mkdir -p /tmp/b16136 && cp ieblack_config_16136.json /tmp/b16136/config.json && gunzip -c ieblack_games_16136.jsonl.gz > /tmp/b16136/games.jsonl
+python3 bench/factorial.py analyze /tmp/b16136
+```
