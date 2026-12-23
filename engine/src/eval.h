@@ -84,5 +84,6 @@ void eval_init(const Rule *rule);   // pattern_init から呼ばれる。g_eval_
 
 // 点数の計算に使う Pattern4 (黒の禁じ手の補正込み)。-1 = 価値なし (黒の四四・長連の点)
 int eval_cell_class(const Rule *rule, int color, const uint8_t pats[4]);
+extern int16_t g_ord_value[3][PIDX_COUNT];   // 案 OH (15.81) の手設計の並べ方の点 (p_rs_ord)
 
 #endif

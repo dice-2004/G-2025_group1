@@ -3,6 +3,8 @@
 #include <string.h>
 
 int16_t g_cell_value[3][PIDX_COUNT];
+// 案 OH (15.81): 手の並べ方用の手設計の点。線の形ごとの点を 4 方向で足すだけ (1 段ごとに倍、組の加点なし)。禁じ手の点は 0。p_rs_ord のときだけ使う
+int16_t g_ord_value[3][PIDX_COUNT];
 
 // 重みは tests/tune_eval.py で調整した値 (2026-10-22)。
 // 6000 局面に Rapfi (古典評価、2 万ノード) の評価を付けて合わせた (--rapfi 6000)。自己対戦で +117 Elo
@@ -82,4 +84,14 @@ void eval_init(const Rule *rule) {
         }
     }
     g_cell_value[EMPTY][0] = 0;
+    {   //                          DEAD OL B1 F1 B2 F2 B3 F3  B4  F4  D4   F5
+        static const int16_t T[P_COUNT] = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384};
+        for (int c = BLACK; c <= WHITE; c++)
+            for (int i = 0; i < PIDX_COUNT; i++) {
+                uint8_t pats[4] = {(uint8_t)(i / (P_COUNT * P_COUNT * P_COUNT)), (uint8_t)(i / (P_COUNT * P_COUNT) % P_COUNT),
+                                   (uint8_t)(i / P_COUNT % P_COUNT), (uint8_t)(i % P_COUNT)};
+                g_ord_value[c][i] = eval_cell_class(rule, c, pats) < 0 ? 0 : (int16_t)(T[pats[0]] + T[pats[1]] + T[pats[2]] + T[pats[3]]);
+            }
+        g_ord_value[EMPTY][0] = 0;
+    }
 }
