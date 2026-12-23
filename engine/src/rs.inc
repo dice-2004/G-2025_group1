@@ -48,6 +48,44 @@ double rs_ek[2][2][9];
 // rs_lfo = 一番外の孤立した四の下のノード (入れ子を数えない)、rs_lft = 全ノード (下調べ 16.132)
 double rs_lf[2][4][4], rs_lfo, rs_lft;
 static int rs_lfon[MAX_THREADS];
+// 診断 (16.138): 案 SV・TR・RE の否定の試験 (計測版だけ。既定のビルドには入らない)。
+// rd_sv[文脈][0 削った読みが alpha 以下で読み直しなし 1 元の深さで確かめた数 (抜き取りの割合で重みを戻した数) 2 確かめで alpha を超えた (削りの外れ、同じ重み) 3 確かめた数 (重みなし)]
+//   文脈 = cut 2 × 相手の脅威 2 × 根の側の手番か 2 × 残りの深さの帯 3 × 順位の帯 4 × 手の種類 4 (四・三・受け・静か) × 削りの帯 3 (rd_sv_idx)。
+//   確かめは環境変数 G2_SV=K のとき K 手に 1 手 (値は使わず数えるだけ。確かめのノードは本探索のノード数と上限から外し、rd_svn に足す)
+// rd_tr[文脈 cut 2 × 脅威 2 × 根の側 2 × 深さ 3][0 混ぜた順位 (生成した手の中の順) 4 以降の beta 切り 1 そのうち式だけの順位で 3 以内 2 表だけの順位で 3 以内
+//   3 どちらかで 3 以内 4 削った手 (8 手に 1 手の抜き取り) 5 そのうち 2 つの順位の小さい方が今の順位より前 6 そのとき削りの基本が減る量の和 (手)]
+// rd_re[0 前の反復の all 節点で手間の手を覚えた局面に、後の反復で来て決着 (beta 切りか正確な値) した数 1 決着の手が 1 番目に読んだ手
+//   2 1 番目以外で決着 3 そのうち決着の手が手間の手 4 そのうち決着の手が 2 番目に読んだ手 5 手間の手 = 2 番目に読んだ手 6 手間の手 = 1 番目に読んだ手 7 覚えた数]
+double rd_sv[1152][4], rd_svn, rd_tr[24][7], rd_re[8];
+static unsigned rd_svc[MAX_THREADS], rd_trc[MAX_THREADS];
+static int rd_svon = -1;
+#define RE_TB (1 << 20)
+static uint64_t *re_key;
+static int16_t *re_mv;
+static int8_t *re_rd;
+static inline int rd_sv_idx(int cut, int ot, int side, int depth, int rank, int mc, int r) {
+    const int db = depth < 4 * RSU ? 0 : depth < 7 * RSU ? 1 : 2;
+    const int rk = rank <= 3 ? 0 : rank <= 6 ? 1 : rank <= 12 ? 2 : 3;
+    const int rb = r <= RSU ? 0 : r <= 2 * RSU ? 1 : 2;
+    return ((((((cut ? 1 : 0) * 2 + (ot ? 1 : 0)) * 2 + (side & 1)) * 3 + db) * 4 + rk) * 4 + mc) * 3 + rb;
+}
+static inline int rd_tr_idx(int cut, int ot, int side, int depth) {
+    return (((cut ? 1 : 0) * 2 + (ot ? 1 : 0)) * 2 + (side & 1)) * 3 + (depth < 4 * RSU ? 0 : depth < 7 * RSU ? 1 : 2);
+}
+// list[0..n-1] の中での list[i] の、式だけ (value) の順位と、表だけ (score - 16 value。履歴・応手・形 × ずれ・killer) の順位 (1 から)。
+// 置換表の手など 2^26 以上の加点のある手は数えない
+static void rd_ranks(const Move *list, int n, int i, int *sr, int *dr) {
+    const int vi = list[i].value, di = list[i].score - 16 * list[i].value;
+    int a = 1, d = 1;
+    for (int k = 0; k < n; k++) {
+        if (k == i) continue;
+        const int dk = list[k].score - 16 * list[k].value;
+        if (dk >= (1 << 26)) continue;
+        if (list[k].value > vi) a++;
+        if (dk > di) d++;
+    }
+    *sr = a, *dr = d;
+}
 #define SH_TB (1 << 22)
 static uint64_t *sh_key;
 static uint16_t *sh_st;
@@ -1013,6 +1051,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     int gj_pos[16], gj_dir[16], gj_kind[16], gj_n = 0;   // 案 GJ
 #ifdef G2_RDUMP
     int rd_fc = 3;
+    long re_bd = -1;
+    int re_bq = -1, re_q1 = -1, re_q2 = -1;   // 案 RE の計測: 手間の一番大きい手 (2 手目以降)、1・2 番目に読んだ手
 #endif
     int quiet_tried[MAX_MOVES], nq = 0;
 #ifdef G2_TRACE
@@ -1431,6 +1471,19 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 争いに関係しない三 (多くの三) の延長の分を払わずに済む (IB と同じく「値を見てから深さを決める」型)
             if (sp.rs_xe && ext > 0 && !is_pv && !four && r + ext <= nd - RSU) r += ext, rs_stat[12]++;
             if (r > 0) rs_stat[5]++;
+#ifdef G2_RDUMP
+            if (r > 0 && !is_pv && excl < 0 && (++rd_trc[c->id] & 7) == 0) {
+                int sr, dr;
+                rd_ranks(list, n, i, &sr, &dr);
+                const int mr = sr < dr ? sr : dr, tx = rd_tr_idx(cut, op_threat, ply, depth), cur = searched + 1;
+                rd_tr[tx][4]++;
+                if (mr < cur) {
+                    const int d6 = dp < 63 ? dp : 63;
+                    const float dbase = rs_lmr_tab[d6][cur < 63 ? cur : 63] - rs_lmr_tab[d6][mr < 63 ? mr : 63];
+                    if (dbase > 0) rd_tr[tx][5]++, rd_tr[tx][6] += dbase * sp.rs_lmr / 200.0;
+                }
+            }
+#endif
         }
         // 子が葉 (評価を返すだけ) になる手は、盤を動かさずに打った後の評価を求める (子を読むのと同じ値・同じノード数)。
         // 削り r は nd が 1 手以上ある時だけ付くので、子が葉になるのは nd <= 0 の時だけ
@@ -1596,6 +1649,25 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 #endif
                     v = -rs_pvs(c, -beta, -alpha, nd + (xu_ext && (sp.rs_xu & 2) ? RSU : 0), ply + 1, 1, 0);
                 }
+#ifdef G2_RDUMP
+                if (!is_pv && r > 0 && !lbr && !hp_done && v <= alpha && !c->stop && excl < 0) {
+                    if (rd_svon < 0) rd_svon = getenv("G2_SV") ? atoi(getenv("G2_SV")) : 0;
+                    const int sx = rd_sv_idx(cut, op_threat, ply, depth, searched + 1, four ? 0 : three ? 1 : defend ? 2 : 3, r);
+                    rd_sv[sx][0]++;
+                    // 元の深さで確かめる (値は使わない)。深い節点の確かめは高いので、残り 6 手を超えると 1 手ごとに割合を半分にし (集計では数で重みを戻す)、
+                    // 1 回の確かめは 300 万ノードまで (超えたら数えない。ノードの上限で止まった印は戻す)
+                    const int sxd = dp > 6 ? (dp - 6 < 16 ? dp - 6 : 16) : 0;
+                    if (rd_svon > 0 && (++rd_svc[c->id] % ((unsigned)rd_svon << sxd)) == 0) {
+                        const long n0 = c->nodes, mx = c->max_nodes;
+                        const int st0 = c->stop;
+                        c->max_nodes = n0 + 3000000;
+                        const int v2 = -rs_pvs(c, -alpha - 1, -alpha, nd, ply + 1, 0, !cut);
+                        if (!c->stop) { rd_sv[sx][1] += (double)(1 << sxd), rd_sv[sx][3]++; if (v2 > alpha) rd_sv[sx][2] += (double)(1 << sxd); }
+                        rd_svn += c->nodes - n0;
+                        c->nodes = n0, c->max_nodes = mx, c->stop = st0;
+                    }
+                }
+#endif
             }
             board_undo(b);
             // 案 IG (16.69): 削った読みが alpha を超えた手 (削りの見込み違い) の履歴を、読み直しの結果で動かす。
@@ -1618,7 +1690,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 #ifdef G2_RDUMP
         { double *lf = rs_lf[!is_pv][lf_k]; long dn = c->nodes - lf_n0;
           lf[0]++, lf[1] += dn; if (v > alpha) lf[2]++; if (probe) lf[3]++;
-          if (lf_k == 0 && --rs_lfon[c->id] == 0) rs_lfo += dn; }
+          if (lf_k == 0 && --rs_lfon[c->id] == 0) rs_lfo += dn;
+          if (searched == 0) re_q1 = q; else if (searched == 1) re_q2 = q;
+          if (searched >= 1 && dn > re_bd) re_bd = dn, re_bq = q; }
 #endif
         if (c->stop) return 0;
 #ifdef G2_TRACE
@@ -1666,6 +1740,12 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     if (c->cutcnt[ply] < 1000) c->cutcnt[ply]++;   // 案 IH
 #ifdef G2_RDUMP
                     rs_eb[eb_t][eb_d][4]++; rs_eb[eb_t][eb_d][5] += searched == 1;
+                    if (!is_pv && depth >= 2 * RSU && i >= 3 && excl < 0) {
+                        int sr, dr;
+                        rd_ranks(list, n, i, &sr, &dr);
+                        double *t = rd_tr[rd_tr_idx(cut, op_threat, ply, depth)];
+                        t[0]++, t[1] += sr <= 3, t[2] += dr <= 3, t[3] += sr <= 3 || dr <= 3;
+                    }
                     if (depth >= 2 * RSU && depth < 4 * RSU && ttmove < 0) { extern long rd_cat2[4][4]; rd_cat2[rd_fc][rd_cat] += searched > 1; }
                     if (depth >= 2 * RSU) { extern long rd_cut[6][4]; long *k = rd_cut[(ttmove >= 0) * 3 + (depth >= 8 * RSU ? 2 : depth >= 4 * RSU)]; k[0]++; k[1] += searched == 1; k[2] += searched <= 3; k[3] += searched; }
 #endif
@@ -1734,6 +1814,18 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (depth >= 2 * RSU && searched > 0 && best < beta && excl < 0) { extern long rd_low[6]; rd_low[(ttmove >= 0) * 3 + (depth >= 8 * RSU ? 2 : depth >= 4 * RSU)]++; }
 #endif
 #ifdef G2_RDUMP
+    if (excl < 0 && !is_pv && depth >= 2 * RSU && searched >= 1 && !c->stop) {   // 覚えるのは 3 手以上読んだ all 節点、比べるのは後の反復で決着した節点すべて
+        if (!re_key) re_key = calloc(RE_TB, sizeof(uint64_t)), re_mv = calloc(RE_TB, sizeof(int16_t)), re_rd = calloc(RE_TB, sizeof(int8_t));
+        const uint64_t rh = (b->hash ^ (b->hash >> 31)) & (RE_TB - 1);
+        if (best > alpha0) {
+            if (re_key[rh] == b->hash && re_rd[rh] < c->root_depth && bestmove >= 0) {
+                const int em = re_mv[rh];
+                rd_re[0]++;
+                if (bestmove == re_q1) rd_re[1]++;
+                else { rd_re[2]++; rd_re[3] += bestmove == em; rd_re[4] += bestmove == re_q2; rd_re[5] += em == re_q2; rd_re[6] += em == re_q1; }
+            }
+        } else if (re_bq >= 0 && searched >= 3) re_key[rh] = b->hash, re_mv[rh] = (int16_t)re_bq, re_rd[rh] = (int8_t)(c->root_depth < 127 ? c->root_depth : 127), rd_re[7]++;
+    }
     if (searched > 0 && excl < 0) {
         if (best >= beta) SH(6), KM(4), rs_sh[sh_p][13] += searched == 1, rs_sh[sh_p][14] += searched;
         else if (best <= alpha0) SH(7), KM(5), rs_sh[sh_p][21] += op_threat;

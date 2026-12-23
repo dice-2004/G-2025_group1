@@ -1,0 +1,47 @@
+# 16.137 の集計 (bench/sameeval2/an2.py、この場所で実行。2026-12-23 22:25Z)
+
+## 手順 1 (352 局ずつ)
+T (同じ 3 秒) t_m1.jsonl.gz t_m2.jsonl.gz:
+  games 352  G2 score 116.0/352 = 33.0% (SE 2.5%)  black 49.0/176  white 67.0/176
+  reasons {'five': 312, 'full': 34, 'forbidden-overline': 6}
+  g2 move time mean 1.623 s (n 13823, max 2.89)
+  op move time mean 1.795 s (n 13890, max 3.22)
+N (同じ 100 万ノード) n_m1.jsonl.gz n_m2.jsonl.gz:
+  games 352  G2 score 84.0/352 = 23.9% (SE 2.3%)  black 24.0/176  white 60.0/176
+  reasons {'five': 340, 'forbidden-overline': 4, 'full': 8}
+  g2 move time mean 0.515 s (n 10689, max 2.21)
+  op move time mean 0.799 s (n 10789, max 2.56)
+
+## 手順 2 (同じ 100 万ノード、対照 = G2 既定の同じ升)
+base: 176 cells, S0 = 31.2%
+vA_nn_m1.jsonl.gz,vA_b44_m1.jsonl.gz: paired 176  S_v 44.3% vs S0(same cells) 31.2%  d +13.1% (SE 3.7%)  f 0.70 (SE 0.20)  black d +11.5/88  white d +11.5/88
+vBx_nn_m2.jsonl.gz,vBx_b44_m2.jsonl.gz: paired 176  S_v 48.3% vs S0(same cells) 31.2%  d +17.0% (SE 3.7%)  f 0.91 (SE 0.20)  black d +12.5/88  white d +17.5/88
+vB2_nn_m3.jsonl.gz,vB2_b44_m3.jsonl.gz: paired 176  S_v 32.1% vs S0(same cells) 31.2%  d +0.9% (SE 3.2%)  f 0.05 (SE 0.17)  black d -2.0/88  white d +3.5/88
+vB1a_nn_m3.jsonl.gz,vB1a_b44_m3.jsonl.gz: paired 176  S_v 38.1% vs S0(same cells) 31.2%  d +6.8% (SE 3.6%)  f 0.36 (SE 0.19)  black d +3.0/88  white d +9.0/88
+vB1b_nn_m2.jsonl.gz,vB1b_b44_m2.jsonl.gz: paired 176  S_v 30.7% vs S0(same cells) 31.2%  d -0.6% (SE 3.0%)  f -0.03 (SE 0.16)  black d +2.5/88  white d -3.5/88
+vAf_nn_m1.jsonl.gz,vAf_b44_m1.jsonl.gz: paired 176  S_v 38.9% vs S0(same cells) 31.2%  d +7.7% (SE 3.5%)  f 0.41 (SE 0.19)  black d +5.5/88  white d +8.0/88
+vA2_nn_m1.jsonl.gz: paired 88  S_v 36.9% vs S0(same cells) 23.9%  d +13.1% (SE 5.7%)  f 0.50 (SE 0.22)  black d +8.5/44  white d +3.0/44
+vLO_nn_m2.jsonl.gz,vLO_b44_m1.jsonl.gz: paired 176  S_v 55.1% vs S0(same cells) 31.2%  d +23.9% (SE 3.9%)  f 1.27 (SE 0.21)  black d +20.5/88  white d +21.5/88
+vLO_nn_m2.jsonl.gz: paired 88  S_v 58.5% vs S0(same cells) 23.9%  d +34.7% (SE 6.0%)  f 1.33 (SE 0.23)  black d +16.0/44  white d +14.5/44
+vLO_b44_m1.jsonl.gz: paired 88  S_v 51.7% vs S0(same cells) 38.6%  d +13.1% (SE 4.7%)  f 1.15 (SE 0.42)  black d +4.5/44  white d +7.0/44
+vB1c_nn_m3.jsonl.gz,vB1c_b44_m3.jsonl.gz: paired 176  S_v 46.6% vs S0(same cells) 31.2%  d +15.3% (SE 3.9%)  f 0.82 (SE 0.21)  black d +13.5/88  white d +13.5/88
+g2rl_nn_m3.jsonl.gz,g2rl_b44_m3.jsonl.gz: paired 176  S_v 23.0% vs S0(same cells) 31.2%  d -8.2% (SE 3.5%)  f -0.44 (SE 0.19)  black d -1.5/88  white d -13.0/88
+g2rlh_nn_m1.jsonl.gz,g2rlh_b44_m1.jsonl.gz: paired 176  S_v 31.0% vs S0(same cells) 31.2%  d -0.3% (SE 3.7%)  f -0.02 (SE 0.20)  black d +3.5/88  white d -4.0/88
+
+## 同じ 3 秒の確かめ (対照 = G2 3 秒 対 v0 3 秒、同じ台で同時)
+base: 176 cells, S0 = 34.1%
+t3_vLO_b44_m1.jsonl.gz,t3_vLO_nn_m2.jsonl.gz: paired 176  S_v 68.5% vs S0(same cells) 34.1%  d +34.4% (SE 4.1%)  f 2.16 (SE 0.26)  black d +32.5/88  white d +28.0/88
+t3_vLO_b44_m1.jsonl.gz: paired 88  S_v 63.1% vs S0(same cells) 39.8%  d +23.3% (SE 5.4%)  f 2.28 (SE 0.53)  black d +10.0/44  white d +10.5/44
+t3_vLO_nn_m2.jsonl.gz: paired 88  S_v 73.9% vs S0(same cells) 28.4%  d +45.5% (SE 6.1%)  f 2.11 (SE 0.28)  black d +22.5/44  white d +17.5/44
+t3_v0_b44_m1: games 88  G2 score 35.0/88 = 39.8% (SE 5.2%)  black 17.5/44  white 17.5/44
+t3_v0_b44_m1: g2 move time mean 1.316 s (n 2208, max 2.83)
+t3_v0_b44_m1: op move time mean 1.308 s (n 2218, max 3.05)
+t3_vLO_b44_m1: games 88  G2 score 55.5/88 = 63.1% (SE 5.1%)  black 27.5/44  white 28.0/44
+t3_vLO_b44_m1: g2 move time mean 1.091 s (n 1964, max 2.83)
+t3_vLO_b44_m1: op move time mean 1.227 s (n 1952, max 3.13)
+t3_v0_nn_m2: games 88  G2 score 25.0/88 = 28.4% (SE 4.8%)  black 9.5/44  white 15.5/44
+t3_v0_nn_m2: g2 move time mean 1.598 s (n 3234, max 2.83)
+t3_v0_nn_m2: op move time mean 1.726 s (n 3252, max 3.10)
+t3_vLO_nn_m2: games 88  G2 score 65.0/88 = 73.9% (SE 4.7%)  black 32.0/44  white 33.0/44
+t3_vLO_nn_m2: g2 move time mean 1.314 s (n 2755, max 2.83)
+t3_vLO_nn_m2: op move time mean 1.646 s (n 2735, max 3.08)
