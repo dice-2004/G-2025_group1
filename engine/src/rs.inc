@@ -338,7 +338,7 @@ static int16_t rs_defv[3][PIDX_COUNT];   // g_cell_value[c][i] * def_scale / 64 
 static const int16_t rs_zero_row[NCELL];
 static const int16_t rs_zero_tab[P4_COUNT][P4_COUNT][82];
 static int rs_fast_on, rs_tf_on;
-static int rs_ord_on;   // 案 OH (15.81): 手設計の並べ方の点を使うか (rs_fast_on のときだけ)
+static int rs_ord_on, rs_ovs_on;   // rs_ovs_on: 案 OV (静的な点の倍率が 16 でない)   // 案 OH (15.81): 手設計の並べ方の点を使うか (rs_fast_on のときだけ)
 static int32_t rs_ordm[3][PIDX_COUNT], rs_ordo[3][PIDX_COUNT];   // 自分が打つときの点・相手の形を止めるときの点 (× rs_ord 済み)   // rs_tf_on: 案 TF (置換表の手を先に読んで生成を遅らせる) を使うか
 // 葉の近道を広げる (止めの手の後の葉・相手に活四の点が残る葉も盤を動かさずに評価する。17 章)。評価が盤そのものを見る設定では使わない
 static int rs_p5_on;
@@ -356,6 +356,7 @@ static void rs_fast_init(void) {
     rs_tf_on = 0;
 #endif
     rs_ord_on = rs_fast_on && sp.rs_ord > 0;
+    rs_ovs_on = rs_fast_on && sp.rs_ovs != 16;
     if (!rs_fast_on) return;
     if (rs_ord_on)
         for (int c = BLACK; c <= WHITE; c++)
@@ -399,7 +400,7 @@ static inline __attribute__((always_inline)) int rs_gen_body(const Board *b, Mov
                 left -= (a >= P4_BLOCK4) + (d >= P4_BLOCK4);
             }
             const int v = g_cell_value[me][b->pidx[me][q]] + rs_defv[op][b->pidx[op][q]];
-            const int sv = rs_ord_on ? rs_ordm[me][b->pidx[me][q]] + rs_ordo[op][b->pidx[op][q]] : v * 16;   // 案 OH (既定は v * 16)
+            const int sv = rs_ord_on ? rs_ordm[me][b->pidx[me][q]] + rs_ordo[op][b->pidx[op][q]] : rs_ovs_on ? v * sp.rs_ovs : v * 16;   // 案 OH (既定は v * 16)
             const int s = sv + hist[q] / 64 + cm[q] + rc[a][d][o1[q]] + rf[a][d][o2[q]];
             out[n].pos = q;
             out[n].score = s;
