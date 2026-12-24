@@ -447,7 +447,24 @@ static inline int evaluate_sums_raw(const Board *b, int me, const int32_t *vsum,
 
 // 案 MU (16.125): G2 は自分の攻め (三) を好み、相手の伸びる点を先に取らない (16.124)。G2 の評価式を入れた Rapfi も三を好むので評価の形から来る (16.125)。
 // 手番側の和と相手側の和の扱いの差 (opp_scale 49/64・手番別の脅威の加点) を、色を入れ替えた評価との差の半分で消し、手番の点は定数 symt で残す。sym % だけ混ぜる
+// 案 PV (15.85): 突き合わせ検査で見つけた葉の評価の違い。診断用の古典 Rapfi (sw1) の葉は「今の局面の値 × 137/256 + 1 手前の局面の値 (今の手番から見て) × 122/256」
+// (白は 138/125) で、相手側の割合・手番の点・脅威の加点がない (自分と相手の空点の値の差だけ)。G2 の葉は今の局面だけを見て、相手側 49/64・手番の点・脅威の加点を使う。
+// ev_bl = 1: sw1 と同じ形 (空点の値の差を 2 つの局面で混ぜる)、2: G2 の評価を 2 つの局面で混ぜる、3: 空点の値の差だけ (混ぜない)。既定 0 (今のまま)
+static int g_evbl;
 static inline int evaluate_sums(const Board *b, int me, const int32_t *vsum, const int16_t (*p4cnt)[P4_COUNT]) {
+    if (g_evbl) {
+        int op = opp_color(me), wc = me == BLACK ? 137 : 138, wp = me == BLACK ? 122 : 125;
+        const int32_t *pv;
+        const int16_t (*pc)[P4_COUNT];
+        if (vsum != b->vsum) pv = b->vsum, pc = (const int16_t (*)[P4_COUNT])b->p4cnt;   // 盤を動かさない葉: 1 手前 = 今の盤
+        else if (b->nmoves > 0) pv = b->sums_before[b->nmoves - 1].vsum, pc = (const int16_t (*)[P4_COUNT])b->sums_before[b->nmoves - 1].p4cnt;
+        else pv = vsum, pc = p4cnt;
+        if (g_evbl == 1) return (int)(((long)wc * (vsum[me] - vsum[op]) + (long)wp * (pv[me] - pv[op])) / 256);
+        if (g_evbl == 3) return vsum[me] - vsum[op];
+        int vc = evaluate_sums_raw(b, me, vsum, p4cnt), vp = -evaluate_sums_raw(b, op, pv, pc);
+        if (vc <= -15000 || vc >= 15000) return vc;
+        return (wc * vc + wp * vp) / 256;
+    }
     int v = evaluate_sums_raw(b, me, vsum, p4cnt);
     const EvalParams *w = &g_eval_params;
     if (w->sym && v > -15000 && v < 15000) {
@@ -744,6 +761,7 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "rs_seneg")) sp.rs_seneg = (int)v;
     else if (!strcmp(name, "rs_kb")) sp.rs_kb = (int)v;
     else if (!strcmp(name, "rs_ovs")) sp.rs_ovs = (int)v;
+    else if (!strcmp(name, "ev_bl")) g_evbl = (int)v;
     else if (!strcmp(name, "rs_ord")) sp.rs_ord = (int)v;
     else if (!strcmp(name, "rs_ordd")) sp.rs_ordd = (int)v;
     else if (!strcmp(name, "rs_po")) sp.rs_po = (int)v;
