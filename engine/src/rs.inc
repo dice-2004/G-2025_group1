@@ -298,6 +298,64 @@ static void rs_age(int id) {
         for (long i = 0; i < n[k]; i++) t[k][i] = (int16_t)(t[k][i] * sp.rs_rage / 4096);
 }
 
+// 案 SV (16.138): 抜き取りの確かめで削りを較正する。削った読みが alpha を超えず読み直しもなかった手を、rs_svk 手に 1 手 (残り 6 手より深い節点では
+// 1 手ごとに割合を半分) 元の深さで確かめ、alpha を超えたら「外れ」(その値を使う)。外れと確かめの数を文脈 (cut 2 × 相手の脅威 2 × 残りの深さの帯 3 ×
+// 順位の帯 4 × 手の種類 4 × 削りの帯 3 = 576) ごとに数え、文脈の外れの割合 p が全体の割合 g の 2 倍になるごとに削りを 1/4 段減らし、半分になるごとに
+// 1/4 段増やす (±rs_sva/4 段まで)。p は外れ rs_svp 回分だけ全体の割合へ寄せてから比べる。数はその対局の探索の中だけで数え (新しい対局で消す)、
+// 根の探索のはじめに 7/8 にする。学習した値も、前の対局の値も使わない (履歴の表と同じ扱い)
+#define RS_SVN 576
+static float sv_cv[MAX_THREADS][RS_SVN], sv_cm[MAX_THREADS][RS_SVN], sv_tv[MAX_THREADS], sv_tm[MAX_THREADS];
+static int8_t sv_adj[MAX_THREADS][RS_SVN];
+static unsigned sv_cnt[MAX_THREADS], sv_upd[MAX_THREADS];
+long g_sv_ver, g_sv_miss, g_sv_nodes;   // 記録用 (確かめた数・外れの数・確かめに使ったノード。全スレッドの合計、g2-test が出す)
+static inline int rs_sv_ctx(int cut, int ot, int depth, int rank, int mc, int r) {
+    const int db = depth < 4 * RSU ? 0 : depth < 7 * RSU ? 1 : 2;
+    const int rk = rank <= 3 ? 0 : rank <= 6 ? 1 : rank <= 12 ? 2 : 3;
+    const int rb = r <= RSU ? 0 : r <= 2 * RSU ? 1 : 2;
+    return (((((cut ? 1 : 0) * 2 + (ot ? 1 : 0)) * 3 + db) * 4 + rk) * 4 + mc) * 3 + rb;
+}
+static void rs_sv_recalc(int id) {
+    if (sv_tm[id] < 16.0f) { memset(sv_adj[id], 0, sizeof sv_adj[id]); return; }   // 外れが 16 回たまるまでは動かさない (全体の割合が定まらない)
+    // 文脈の割合は、外れ rs_svp 回分 (確かめ rs_svp / g 回分) だけ全体の割合 g に寄せてから比べる (確かな差がある文脈だけ動く)
+    const float g = sv_tm[id] / sv_tv[id], pm = (float)sp.rs_svp, pv = pm / g;
+    for (int x = 0; x < RS_SVN; x++) {
+        const float pr = (sv_cm[id][x] + pm) / (sv_cv[id][x] + pv);
+        // a = round(log2(g / pr)) を libm なしで (境目は √2 倍ごと)。外れが多い文脈は負 (削りを減らす)、少ない文脈は正 (増やす)
+        const float ratio = g / pr;
+        int a = 0;
+        if (ratio >= 1.0f) { float t = 1.41421356f; while (ratio >= t && a < sp.rs_sva) a++, t *= 2.0f; }
+        else { float t = 0.70710678f; while (ratio < t && a > -sp.rs_sva) a--, t *= 0.5f; }
+        if ((a > 0 && !(sp.rs_svm & 1)) || (a < 0 && !(sp.rs_svm & 2))) a = 0;
+        sv_adj[id][x] = (int8_t)a;
+    }
+}
+static inline void rs_sv_add(int id, int x, int miss) {
+    sv_cv[id][x] += 1.0f, sv_tv[id] += 1.0f;
+    if (miss) sv_cm[id][x] += 1.0f, sv_tm[id] += 1.0f;
+    if ((++sv_upd[id] & 63) == 0) rs_sv_recalc(id);
+}
+static void rs_sv_age(int id) {
+    if (!sp.rs_svk) return;
+    for (int x = 0; x < RS_SVN; x++) sv_cv[id][x] *= 0.875f, sv_cm[id][x] *= 0.875f;   // 7/8 ずつ (8 手ほど前までの数が主に効く)
+    sv_tv[id] *= 0.875f, sv_tm[id] *= 0.875f;
+    rs_sv_recalc(id);
+}
+// 記録用: スレッド 0 の文脈ごとの数と削りの増減を出す (g2-test が G2_SVDUMP のときに呼ぶ)
+void rs_sv_dump(FILE *f) {
+    static const char *mcn[4] = {"four", "three", "defend", "quiet"};
+    const float g = sv_tv[0] > 0 ? sv_tm[0] / sv_tv[0] : 0;
+    fprintf(f, "svdump: total ver %.1f miss %.1f g %.4f\n", sv_tv[0], sv_tm[0], g);
+    for (int x = 0; x < RS_SVN; x++) {
+        if (sv_cv[0][x] < 1.0f && !sv_adj[0][x]) continue;
+        int t = x; const int rb = t % 3; t /= 3; const int mc = t % 4; t /= 4; const int rk = t % 4; t /= 4; const int db = t % 3; t /= 3; const int ot = t % 2; t /= 2; const int cut = t % 2;
+        fprintf(f, "svctx %d cut %d ot %d db %d rk %d %s rb %d ver %.1f miss %.1f adj %d\n", x, cut, ot, db, rk, mcn[mc], rb, sv_cv[0][x], sv_cm[0][x], sv_adj[0][x]);
+    }
+}
+static void rs_sv_clear(void) {
+    memset(sv_cv, 0, sizeof sv_cv), memset(sv_cm, 0, sizeof sv_cm), memset(sv_tv, 0, sizeof sv_tv), memset(sv_tm, 0, sizeof sv_tm);
+    memset(sv_adj, 0, sizeof sv_adj), memset(sv_cnt, 0, sizeof sv_cnt), memset(sv_upd, 0, sizeof sv_upd);
+}
+
 // 案 BU: 局所の石の並びの記憶。直前の相手の手を中心に ±rs_lzr の窓の石 (自分・相手・空・盤外) を、中心からのずれで Zobrist 風に混ぜた鍵にし、
 // その節点で切った手の「直前の手からのずれ」を覚える。盤の別の場所でも同じ並びが出れば、同じずれの点を先に読む (位置によらない置換表の手)
 static uint64_t rs_lzk[9][9][4];
@@ -1341,7 +1399,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         int nd = depth - RSU + ext, v;
 
         // S2: 手ごとの削り (最初の手以外、根では 3 手目から)
-        int r = 0;
+        int r = 0, svx = -1;   // svx: 案 SV の文脈 (-1 = 使わない)
         if (sp.rs_lmr && depth >= 2 * RSU && searched >= 1 + (ply == 0) && !(p1 & 2)) {
             float base = rs_lmr_tab[dp < 63 ? dp : 63][searched < 63 ? searched + 1 : 63];
             r = (int)(base * ((c->id & 1) && sp.rs_hlmr ? sp.rs_hlmr : sp.rs_lmr) * RSU / 200);   // 案 CH: 奇数番の補助スレッドは削りの強さ rs_hlmr
@@ -1481,6 +1539,16 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             // 案 IL (16.73): 延長は読み直しの時だけ。延長する手 (三) の削った読みは延長なしの深さから削り、alpha を超えたときだけ延長した深さで読み直す。
             // 争いに関係しない三 (多くの三) の延長の分を払わずに済む (IB と同じく「値を見てから深さを決める」型)
             if (sp.rs_xe && ext > 0 && !is_pv && !four && r + ext <= nd - RSU) r += ext, rs_stat[12]++;
+            // 案 SV (16.138): 文脈ごとの外れの割合で削りを増減する (葉まで削る手 r = nd と、PV・特異延長の確かめの中は除く)
+            if (sp.rs_svk && r > 0 && r <= nd - RSU && !is_pv && excl < 0) {
+                svx = rs_sv_ctx(cut, op_threat, depth, searched + 1, four ? 0 : three ? 1 : defend ? 2 : 3, r);
+                const int sa = sv_adj[c->id][svx];
+                if (sa) {
+                    r += sa;
+                    if (r < 0) r = 0;
+                    if (r > nd - RSU) r = nd - RSU;
+                }
+            }
             if (r > 0) rs_stat[5]++;
 #ifdef G2_RDUMP
             if (r > 0 && !is_pv && excl < 0 && (++rd_trc[c->id] & 7) == 0) {
@@ -1659,6 +1727,21 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                     SH(10);
 #endif
                     v = -rs_pvs(c, -beta, -alpha, nd + (xu_ext && (sp.rs_xu & 2) ? RSU : 0), ply + 1, 1, 0);
+                }
+                // 案 SV (16.138): 削った読みが alpha を超えず読み直しもなかった手を、rs_svk 手に 1 手 (残り 6 手より深い節点は 1 手ごとに割合を半分) 元の深さで確かめる。
+                // 確かめで alpha を超えたら外れとして数え、その値を使う (非 PV なのでこの節点の beta 切りになる)
+                if (svx >= 0 && r > 0 && !lbr && !hp_done && v <= alpha && !c->stop) {
+                    const int sxd = dp > 6 ? (dp - 6 < 16 ? dp - 6 : 16) : 0;
+                    if ((++sv_cnt[c->id] % ((unsigned)sp.rs_svk << sxd)) == 0) {
+                        const long sn0 = c->nodes;
+                        const int v2 = -rs_pvs(c, -alpha - 1, -alpha, nd, ply + 1, 0, !cut);
+                        g_sv_nodes += c->nodes - sn0;
+                        if (!c->stop) {
+                            rs_sv_add(c->id, svx, v2 > alpha);
+                            g_sv_ver++, g_sv_miss += v2 > alpha;
+                            if (v2 > alpha) v = v2;
+                        }
+                    }
                 }
 #ifdef G2_RDUMP
                 if (!is_pv && r > 0 && !lbr && !hp_done && v <= alpha && !c->stop && excl < 0) {
