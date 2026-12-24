@@ -21,6 +21,8 @@ from engine import Engine
 G2BIN = os.environ.get('G2BIN', os.path.join(HERE, '..', '..', 'engine', 'build', 'g2-test'))
 RAPFI = os.environ.get('RAPFI', '/home/user/rapfi-abl/Rapfi/build/pbrain-rapfi')
 RAPFI_CWD = os.environ.get('RAPFI_CWD', '/home/user/rapfi-bin')
+RAPFI_RC = os.environ.get('RAPFI_RC', '/home/user/rapfi-bin/pbrain-rapfi')
+RAPFI_BLWBIN = os.environ.get('RAPFI_BLWBIN', '/home/user/diag/eqd/bin2/pbrain-rapfi-blw')
 WIN = 29000
 N = 15
 
@@ -52,13 +54,15 @@ def g2_search(moves, depth=0, nodes=0, params='', ttmb=64):
     return res
 
 SP = re.compile(r'Depth (\d+)-(\d+) \| Eval ([+-]?M?\d+) \| Node (\d+(?:\.\d+)?)([KM]?)')
-def sw_search(moves, depth=0, nodes=0, abl=0):
-    os.environ['RAPFI_SWAP'] = '1'; os.environ['RAPFI_ABL'] = str(abl)
+def sw_search(moves, depth=0, nodes=0, abl=0, swap=1, binary=None, blw=None):
+    os.environ['RAPFI_SWAP'] = str(swap); os.environ['RAPFI_ABL'] = str(abl)
+    if blw: os.environ['RAPFI_BLW'] = blw
+    else: os.environ.pop('RAPFI_BLW', None)
     info = {}
     if depth: info['max_depth'] = depth
     if nodes: info['max_node'] = nodes
     log = []
-    e = Engine(RAPFI, cwd=RAPFI_CWD, name='r', log=log, pre_delay=0.05)
+    e = Engine(binary or RAPFI, cwd=RAPFI_CWD, name='r', log=log, pre_delay=0.05)
     t0 = time.time()
     try:
         e.start(size=15, timeout_turn=600000, rule=4, extra_info=info)
@@ -84,6 +88,8 @@ def eng_search(eng, moves, depth=0, nodes=0, judge=False):
     kind, _, arg = eng.partition(':')
     if kind == 'g2': return g2_search(moves, depth, nodes, arg, ttmb=256 if judge else 64)
     if kind == 'sw': return sw_search(moves, depth, nodes, int(arg or 0))
+    if kind == 'swb': return sw_search(moves, depth, nodes, 0, binary=RAPFI_BLWBIN, blw=arg or None)   # 15.85 の葉の混ぜ合わせを替える版 (swb:256,0 = 混ぜない)
+    if kind == 'rc': return sw_search(moves, depth, nodes, 0, swap=0, binary=RAPFI_RC)   # 元の古典 Rapfi (内蔵の設定、学習済みの形の表あり)。3 つ目の採点役
     raise ValueError(eng)
 
 # ---------------------------------------------------------------- board helpers
@@ -148,6 +154,16 @@ def cmd_run(a):
             fo.write(json.dumps(r) + '\n'); fo.flush()
     print('run', a.engine, a.depths, 'jobs', len(jobs))
 
+def read_runs(files):
+    """読みに出た手 (局面ごと) と、どれかの読みが詰み (|値| >= WIN) を見つけた局面 (必勝・必敗が決まった後として除く)"""
+    want, decided = {}, set()
+    for f in files:
+        for l in open(f):
+            r = json.loads(l)
+            if r.get('move'): want.setdefault(r['pid'], set()).add(tuple(r['move']))
+            if r.get('score') is not None and abs(r['score']) >= WIN: decided.add(r['pid'])
+    return want, decided
+
 def _judge1(job):
     pid, key, moves, eng, nodes = job
     r = eng_search(eng, moves, nodes=nodes, judge=True)
@@ -160,33 +176,40 @@ def cmd_judge(a):
     if os.path.exists(a.cache):
         for l in open(a.cache):
             r = json.loads(l); cache.add((r['pid'], r['key'], r['judge']))
-    want = {}
-    for f in a.runs:
-        for l in open(f):
-            r = json.loads(l)
-            if r.get('move'): want.setdefault(r['pid'], set()).add(tuple(r['move']))
+    want, decided = read_runs(a.runs)
+    if a.decided_from: decided = read_runs(a.decided_from)[1]   # 使う局面は表 1 の読みだけで決める (表 2 の版が詰みを見つけても局面を変えない)
+    judges = tuple(a.judges.split(','))
     # 1 回目: 根 (相手の四を止めるだけの局面は除く)。2 回目: 両方の根が必勝・必敗でない局面だけ、出た手を打った後の局面
     sel = [pid for pid in sorted(want) if pid % a.mod == a.rem]
-    sel = [pid for pid in sel if not (five_threats(P[pid], 1) or five_threats(P[pid], 2))]
+    sel = [pid for pid in sel if pid not in decided and not (five_threats(P[pid], 1) or five_threats(P[pid], 2))]
+    if a.use: sel = [pid for pid in sel if pid in read_pos(a.use)]
     def go(jobs):
+        if a.reverse: jobs = jobs[::-1]
         print('judge jobs', len(jobs), flush=True)
         with Pool(a.P) as pl, open(a.cache, 'a') as fo:
             for r in pl.imap_unordered(_judge1, jobs):
                 fo.write(json.dumps(r) + '\n'); fo.flush()
-    go([(pid, 'root', P[pid], j, a.nodes) for pid in sel for j in JUDGES if (pid, 'root', j) not in cache])
-    root = {}
+    go([(pid, 'root', P[pid], j, a.nodes) for pid in sel for j in judges if (pid, 'root', j) not in cache])
+    root, rmove = {}, {}
+    for f in a.more or []:
+        for l in open(f):
+            r = json.loads(l)
+            if r['key'] == 'root' and r.get('move'): rmove.setdefault(r['pid'], set()).add(tuple(r['move']))
     for l in open(a.cache):
         r = json.loads(l)
-        if r['key'] == 'root' and r.get('score') is not None: root[(r['pid'], r['judge'])] = r['score']
+        if r['key'] == 'root' and r.get('score') is not None:
+            root[(r['pid'], r['judge'])] = r['score']
+            if r.get('move'): rmove.setdefault(r['pid'], set()).add(tuple(r['move']))
         cache.add((r['pid'], r['key'], r['judge']))
     jobs = []
     for pid in sel:
-        rs = [root.get((pid, j)) for j in JUDGES]
+        rs = [root.get((pid, j)) for j in judges]
         if None in rs or any(abs(v) >= WIN for v in rs): continue
-        for m in sorted(want[pid]):
+        # 採点役の根の最善手も、打った後の局面を読む (すべての手を同じ「打った後の読み」で比べられるように)
+        for m in sorted(want[pid] | rmove.get(pid, set())):
             if m in P[pid]: continue
             key = '%d,%d' % m
-            for j in JUDGES:
+            for j in judges:
                 if (pid, key, j) not in cache: jobs.append((pid, key, P[pid] + [m], j, a.nodes))
     go(jobs)
 
@@ -201,8 +224,10 @@ def cmd_table(a):
         if r.get('score') is None: continue
         J[(r['pid'], r['key'], r['judge'])] = r
     # 使う局面: 両方の採点役の根の値があり、どちらも必勝・必敗を見つけておらず、相手の四を止めるだけの局面でない
+    _, decided = read_runs(a.runs)
     use = {}
     for pid, mv in P.items():
+        if pid in decided: continue
         rs = [J.get((pid, 'root', j)) for j in JUDGES]
         if not all(rs): continue
         if any(abs(r['score']) >= WIN for r in rs): continue
@@ -241,7 +266,8 @@ if __name__ == '__main__':
     p = sp.add_parser('positions'); p.add_argument('out'); p.add_argument('games', nargs='+'); p.add_argument('--per-game', type=int, default=2); p.add_argument('--seed', type=int, default=1)
     p = sp.add_parser('run'); p.add_argument('out'); p.add_argument('pos'); p.add_argument('engine'); p.add_argument('depths'); p.add_argument('-P', type=int, default=4); p.add_argument('--nodes', type=int, default=0)
     p = sp.add_parser('judge'); p.add_argument('cache'); p.add_argument('pos'); p.add_argument('runs', nargs='+'); p.add_argument('-P', type=int, default=4); p.add_argument('--nodes', type=int, default=10000000)
-    p.add_argument('--mod', type=int, default=1); p.add_argument('--rem', type=int, default=0)
+    p.add_argument('--mod', type=int, default=1); p.add_argument('--rem', type=int, default=0); p.add_argument('--reverse', action='store_true')
+    p.add_argument('--judges', default=','.join(JUDGES)); p.add_argument('--use', default=''); p.add_argument('--more', nargs='*', default=[]); p.add_argument('--decided-from', nargs='*', default=[])
     p = sp.add_parser('table'); p.add_argument('pos'); p.add_argument('cache'); p.add_argument('runs', nargs='+')
     a = ap.parse_args()
     {'positions': cmd_positions, 'run': cmd_run, 'judge': cmd_judge, 'table': cmd_table}[a.cmd](a)
