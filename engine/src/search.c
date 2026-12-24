@@ -254,7 +254,9 @@ void search_warmup(void) {
     ts_warm();
 }
 
+static void cs_tt_clear(void);
 void search_clear_tt(void) {
+    cs_tt_clear();
     if (tt && tt_used) memset(tt, 0, (tt_mask + 1) * 2 * sizeof(TTEntry));   // 確保したばかりなら 0 のまま
     tt_used = 0;
     tt_gen = 0;
@@ -660,7 +662,9 @@ static void lmr_init(void) {
     lmr_table_ok = 1;
 }
 
+static int cs_set_param(const char *name, long v);   // 新しい探索の芯 cs (cs.inc、p_cs)
 int search_set_param(const char *name, long v) {
+    if (!strncmp(name, "cs", 2) && cs_set_param(name, v)) return 1;
     if (!strcmp(name, "qdepth")) sp.qdepth = (int)v;
     else if (!strcmp(name, "q_min_p4")) sp.q_min_p4 = (int)v;
     else if (!strcmp(name, "soft_pct")) sp.soft_pct = (int)v;
@@ -2298,6 +2302,7 @@ moves_loop:
 #include "ns.inc"
 #include "rs.inc"
 #include "rc.inc"
+#include "cs.inc"   // 新しい探索の芯 cs (p_cs = 1、既定 0。docs/CORE_SPEC.md)
 static int jb_best[MAX_PLY], jb_n;   // 案 JB: 主スレッドの反復ごとの最善手 (root_duel の候補)
 #define RS_NODE (sp.rc ? rc_pvs : rs_pvs)   // 根の下の探索: rc (芯を作り直した探索、p_rc) か rs
 
@@ -3280,6 +3285,11 @@ static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *re
     if (b->nmoves == 0) {
         res->move = to_pos(b->size / 2, b->size / 2);
         res->reason = "center";
+        return;
+    }
+    if (csp.on) {
+        // p_cs = 1: 根の下の探索をすべて cs で行う (根の詰み探索も呼ばない。cs.inc)
+        cs_root(b, lim, res);
         return;
     }
     // 即決の手
