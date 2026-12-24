@@ -86,6 +86,48 @@ static void rd_ranks(const Move *list, int n, int i, int *sr, int *dr) {
     }
     *sr = a, *dr = d;
 }
+// 診断 (16.139): 案 GL・EV・FB の否定の試験 (計測版だけ)。確かめた手の記録 (外れはすべて、外れでないものは 16 に 1 つ。w は抜き取りの重み) を
+// スレッド 0 だけで集め、その節点が最後に alpha 以下で終わったか (out = 1 効く外れ、0 ほかの手で切れた、-1 分からない) を節点の終わりで書き込む。
+// rd_ncm・rd_nh は応手の履歴 [1 手前の相手の手][この手] と主の履歴 [色][この手] を更新した回数 (スレッド 0)。
+// rd_ce[帯][0 切れた 1 1 手目で切れた 2 切った手の順の和 3 4 手目以降で切れた 4 そのうち静的な点の順位 3 以内 5 履歴の順位 3 以内 6 FB の対象 (上の 2 手が切れず後で切れた)
+//   7 そのうち切った手が残りの手の静的な点の 2 位以内 8 今の順で次の 2 手以内 9 alpha 以下で終わった 10 節点の数 11 4 手目以降で切れたうち静的か履歴の順位 3 以内]
+//   帯 = 深さ 3 × 置換表の手 2 × 候補の更新回数の平均 4 × 根からの手数 3 × 根の反復 3 × cut 2 (rd_ce_idx)。4 つに 1 つの節点を数える。
+// rd_cs[0 数えた節点 1〜5 静かな手の点の節点の中の標準偏差の和 (静的・主の履歴・応手の履歴・位置によらない応手の履歴・続けの手の履歴) 6 静的な点の絶対値の平均の和 7 履歴の点の絶対値の平均の和]
+typedef struct { float w; int8_t miss, cut, ot, mc, out, side; int16_t dp, r, rank, sr, dr, srr, nrem, n, svx; int32_t gap, gaps, gaph, ncm, nh, nbar10; } RdRec;
+RdRec *rd_rv;
+int rd_rvn, rd_rvcap;
+static int rd_pq[MAX_PLY + 4][16], rd_pqn[MAX_PLY + 4];
+static unsigned rd_nmc, rd_cec, rd_csc;
+static uint16_t rd_ncm[NCELL][NCELL], rd_nh[3][NCELL];
+double rd_ce[432][12], rd_cs[8];
+static inline int rd_ce_idx(int depth, int tt, double nbar, int ply, int rootd, int cut) {
+    const int db = depth < 4 * RSU ? 0 : depth < 7 * RSU ? 1 : 2, nb = nbar < 2 ? 0 : nbar < 16 ? 1 : nbar < 64 ? 2 : 3;
+    const int pb = ply <= 3 ? 0 : ply <= 8 ? 1 : 2, rb = rootd <= 8 ? 0 : rootd <= 12 ? 1 : 2;
+    return ((((db * 2 + (tt ? 1 : 0)) * 4 + nb) * 3 + pb) * 3 + rb) * 2 + (cut ? 1 : 0);
+}
+static double rd_sqrt(double x) { if (x <= 0) return 0; double r = x > 1 ? x : 1; for (int i = 0; i < 60; i++) r = 0.5 * (r + x / r); return r; }   // (libm を使わない)
+static inline int rd_ncount(int me, int prev, int q) { return rd_nh[me][q] + (prev >= 0 ? rd_ncm[prev][q] : 0); }
+static inline void rd_ncnt_add(int me, int prev, int q) {
+    if (rd_nh[me][q] < 65535) rd_nh[me][q]++;
+    if (prev >= 0 && rd_ncm[prev][q] < 65535) rd_ncm[prev][q]++;
+}
+void rd16139_dump(FILE *f) {   // g2-test の計測版が 1 局面の終わりに呼ぶ (書いたら消す)
+    for (int k = 0; k < rd_rvn; k++) {
+        const RdRec *e = &rd_rv[k];
+        fprintf(f, "RV %.0f %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", e->w, e->miss, e->out, e->cut, e->ot, e->side, e->mc, e->dp, e->r, e->rank,
+                e->sr, e->dr, e->srr, e->nrem, e->n, e->svx, e->gap, e->gaps, e->gaph, e->ncm, e->nh, e->nbar10);
+    }
+    for (int k = 0; k < 432; k++)
+        if (rd_ce[k][10] > 0) {
+            fprintf(f, "CE %d", k);
+            for (int j = 0; j < 12; j++) fprintf(f, " %.0f", rd_ce[k][j]);
+            fprintf(f, "\n");
+        }
+    fprintf(f, "CS");
+    for (int j = 0; j < 8; j++) fprintf(f, " %.1f", rd_cs[j]);
+    fprintf(f, "\n");
+    rd_rvn = 0, memset(rd_ce, 0, sizeof rd_ce), memset(rd_cs, 0, sizeof rd_cs);
+}
 #define SH_TB (1 << 22)
 static uint64_t *sh_key;
 static uint16_t *sh_st;
@@ -1116,6 +1158,36 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         }
     }
     int best = -SCORE_INF, bestmove = -1, alpha0 = alpha, searched = 0, hm_cw = 0, refu = -1;
+#ifdef G2_RDUMP
+    int rd_j2 = -1;   // 16.139: 3 手目に読んだ手の list の番号 (FB の「残りの手」の始まり)
+    if (ply < MAX_PLY + 4) rd_pqn[ply] = 0;
+    double rd_nb0 = 0;   // 16.139: この節点の候補 (置換表の手を除く) の履歴の更新回数の平均 (手を読む前)
+    if (c->id == 0) {
+        int nn = 0;
+        for (int k = 0; k < n; k++) if (list[k].score < (1 << 26)) rd_nb0 += rd_ncount(me, sp.rs_hist ? prev : -1, list[k].pos), nn++;
+        if (nn) rd_nb0 /= nn;
+    }
+    if (c->id == 0 && !is_pv && excl < 0 && depth >= 2 * RSU && n >= 4 && (++rd_csc & 63) == 0) {   // 16.139: 静かな手の並べ方の点の内訳のばらつき
+        double sm[5] = {0}, sq[5] = {0}, ast = 0, ahs = 0;
+        int nqc = 0;
+        for (int k = 0; k < n; k++) {
+            const int qk = list[k].pos;
+            if (b->pat4[me][qk] >= P4_FLEX3 || b->pat4[op][qk] >= P4_FLEX3 || list[k].score >= (1 << 26)) continue;
+            const double x[5] = {16.0 * list[k].value, c->history[me][qk] / 64, (sp.rs_hist && prev >= 0) ? rs_cmh[RS_SHC][prev][qk] : 0,
+                                 (sp.rs_rcm && prev >= 0) ? RS_RCM(qk) : 0, (sp.rs_rfu && lastown0 >= 0) ? RS_RFU(qk) : 0};
+            for (int t = 0; t < 5; t++) sm[t] += x[t], sq[t] += x[t] * x[t];
+            ast += x[0] < 0 ? -x[0] : x[0];
+            const double hx = x[1] + x[2] + x[3] + x[4];
+            ahs += hx < 0 ? -hx : hx;
+            nqc++;
+        }
+        if (nqc >= 4) {
+            rd_cs[0]++;
+            for (int t = 0; t < 5; t++) { double m = sm[t] / nqc, var = sq[t] / nqc - m * m; rd_cs[1 + t] += rd_sqrt(var); }
+            rd_cs[6] += ast / nqc, rd_cs[7] += ahs / nqc;
+        }
+    }
+#endif
     int zl[8], nzl = 0;   // 案 LP
     int gj_pos[16], gj_dir[16], gj_kind[16], gj_n = 0;   // 案 GJ
 #ifdef G2_RDUMP
@@ -1400,6 +1472,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
 
         // S2: 手ごとの削り (最初の手以外、根では 3 手目から)
         int r = 0, svx = -1;   // svx: 案 SV の文脈 (-1 = 使わない)
+#ifdef G2_RDUMP
+        if (rd_j2 < 0 && searched == 2) rd_j2 = i;
+#endif
         if (sp.rs_lmr && depth >= 2 * RSU && searched >= 1 + (ply == 0) && !(p1 & 2)) {
             float base = rs_lmr_tab[dp < 63 ? dp : 63][searched < 63 ? searched + 1 : 63];
             r = (int)(base * ((c->id & 1) && sp.rs_hlmr ? sp.rs_hlmr : sp.rs_lmr) * RSU / 200);   // 案 CH: 奇数番の補助スレッドは削りの強さ rs_hlmr
@@ -1757,6 +1832,34 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                         c->max_nodes = n0 + 3000000;
                         const int v2 = -rs_pvs(c, -alpha - 1, -alpha, nd, ply + 1, 0, !cut);
                         if (!c->stop) { rd_sv[sx][1] += (double)(1 << sxd), rd_sv[sx][3]++; if (v2 > alpha) rd_sv[sx][2] += (double)(1 << sxd); }
+                        if (!c->stop && c->id == 0 && (v2 > alpha || (++rd_nmc & 15) == 0)) {   // 16.139: 外れはすべて、外れでないものは 16 に 1 つを記録
+                            if (rd_rvn == rd_rvcap) {
+                                rd_rvcap = rd_rvcap ? 2 * rd_rvcap : 65536;
+                                rd_rv = realloc(rd_rv, sizeof(RdRec) * (size_t)rd_rvcap);
+                                if (!rd_rv) abort();
+                            }
+                            RdRec *e = &rd_rv[rd_rvn];
+                            const int miss = v2 > alpha;
+                            int sr, dr, stp = INT_MIN, vtp = INT_MIN, htp = INT_MIN, srr = 1;
+                            rd_ranks(list, n, i, &sr, &dr);
+                            for (int k = 0; k < n; k++) {
+                                const int sk = list[k].score, vk = list[k].value;
+                                if (vk > vtp) vtp = vk;
+                                if (k > i && vk > list[i].value) srr++;
+                                if (sk >= (1 << 26)) continue;
+                                if (sk > stp) stp = sk;
+                                if (sk - 16 * vk > htp) htp = sk - 16 * vk;
+                            }
+                            e->w = (float)(1 << sxd) * (miss ? 1 : 16);
+                            e->miss = (int8_t)miss, e->out = -1, e->cut = (int8_t)(cut != 0), e->ot = (int8_t)(op_threat != 0), e->side = (int8_t)(ply & 1);
+                            e->mc = (int8_t)(four ? 0 : three ? 1 : defend ? 2 : 3);
+                            e->dp = (int16_t)dp, e->r = (int16_t)r, e->rank = (int16_t)(searched + 1), e->sr = (int16_t)sr, e->dr = (int16_t)dr, e->srr = (int16_t)srr;
+                            e->nrem = (int16_t)(n - i), e->n = (int16_t)n, e->svx = (int16_t)sx;
+                            e->gap = stp - list[i].score, e->gaps = vtp - list[i].value, e->gaph = htp - (list[i].score - 16 * list[i].value);
+                            e->ncm = (sp.rs_hist && prev >= 0) ? rd_ncm[prev][q] : 0, e->nh = rd_nh[me][q], e->nbar10 = (int)(10 * rd_nb0);
+                            if (ply < MAX_PLY + 4 && rd_pqn[ply] < 16) rd_pq[ply][rd_pqn[ply]++] = rd_rvn;
+                            rd_rvn++;
+                        }
                         rd_svn += c->nodes - n0;
                         c->nodes = n0, c->max_nodes = mx, c->stop = st0;
                     }
@@ -1858,6 +1961,31 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
     if (TR_HERE) TRP("Z ply %d best %d bm %d,%d\n", ply, best, bestmove >= 0 ? pos_x(bestmove) : -1, bestmove >= 0 ? pos_y(bestmove) : -1);
 #endif
     if (tf) rs_tf_end();   // 案 TF: 置換表の手で切れた (生成しなかった)
+#ifdef G2_RDUMP
+    if (ply < MAX_PLY + 4) {   // 16.139: この節点で確かめた手の記録に、節点の終わり方を書く (1 = alpha 以下で終わった = 効く外れ)
+        for (int k = 0; k < rd_pqn[ply]; k++) rd_rv[rd_pq[ply][k]].out = (int8_t)(best <= alpha0 ? 1 : 0);
+        rd_pqn[ply] = 0;
+    }
+    if (c->id == 0 && !is_pv && excl < 0 && depth >= 2 * RSU && searched >= 1 && n > 0 && !c->stop && (++rd_cec & 3) == 0) {
+        double *t = rd_ce[rd_ce_idx(depth, ttmove >= 0, rd_nb0, ply, c->root_depth, cut)];
+        t[10]++;
+        if (best >= beta && bestmove >= 0) {
+            int ic = -1;
+            for (int k = 0; k < n; k++) if (list[k].pos == bestmove) { ic = k; break; }
+            t[0]++, t[1] += searched == 1, t[2] += searched;
+            if (searched >= 4 && ic >= 0) {
+                int sr, dr;
+                rd_ranks(list, n, ic, &sr, &dr);
+                t[3]++, t[4] += sr <= 3, t[5] += dr <= 3, t[11] += sr <= 3 || dr <= 3;
+            }
+            if (rd_j2 >= 0 && ic >= rd_j2) {
+                int fp = 1;
+                for (int k = rd_j2; k < n; k++) if (k != ic && list[k].value > list[ic].value) fp++;
+                t[6]++, t[7] += fp <= 2, t[8] += ic - rd_j2 + 1 <= 2;
+            }
+        } else if (best <= alpha0) t[9]++;
+    }
+#endif
     if (searched == 0) {
         // 読める手がない (全部禁じ手か、受けがない)
         best = excl >= 0 ? alpha : op_threat ? -(SCORE_WIN - ply - 3) : sev;
@@ -1892,6 +2020,14 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
                 if (sp.rs_rf3 && m3 >= 0) rs_cmh_add(&RS_RF3(quiet_tried[k]), -bonus);
                 if (sp.rs_rf4 && m4 >= 0) rs_cmh_add(&RS_RF4(quiet_tried[k]), -bonus);
             }
+#ifdef G2_RDUMP
+        if (c->id == 0) {   // 16.139: 履歴を更新した回数 (主の履歴と応手の履歴。上と同じ手に同じだけ)
+            const int pv_ = sp.rs_hist ? prev : -1;
+            rd_ncnt_add(me, pv_, bestmove);
+            for (int k = 0; k < nq; k++)
+                if (quiet_tried[k] != bestmove) rd_ncnt_add(me, pv_, quiet_tried[k]);
+        }
+#endif
         if (sp.rs_lz && prev >= 0 && rs_offtab[NCELL + bestmove - prev] < 81 && (sp.rs_lzq == 0 || b->pat4[me][bestmove] < P4_FLEX3)) {
             RsLz *e = &rs_lz[c->id][lzkey & ((1 << RS_LZ_BITS) - 1)];
             e->chk = (uint32_t)(lzkey >> 32), e->d = (int16_t)(bestmove - prev);

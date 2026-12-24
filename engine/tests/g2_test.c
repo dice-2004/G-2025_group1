@@ -798,6 +798,7 @@ static int timed(Rule rule, int ms, int threads) {
           for (int k = 0; k < 24; k++) { fprintf(stderr, "TR %d", k); for (int j = 0; j < 7; j++) fprintf(stderr, " %.3f", rd_tr[k][j]); fprintf(stderr, "\n"); }
           fprintf(stderr, "RE"); for (int j = 0; j < 8; j++) fprintf(stderr, " %.0f", rd_re[j]); fprintf(stderr, "\n");
           memset(rd_sv, 0, sizeof rd_sv), rd_svn = 0, memset(rd_tr, 0, sizeof rd_tr), memset(rd_re, 0, sizeof rd_re); }
+        { extern void rd16139_dump(FILE *); rd16139_dump(stderr); }   // 16.139 案 GL・EV・FB の計測
         { extern double rs_hn[32][6]; for (int d = 0; d < 32; d++) if (rs_hn[d][0] > 0) fprintf(stderr, "HN %d %.0f %.0f %.0f %.0f %.0f %.1f\n", d, rs_hn[d][0], rs_hn[d][1], rs_hn[d][2], rs_hn[d][3], rs_hn[d][4], rs_hn[d][5]); memset(rs_hn, 0, sizeof rs_hn); }
 #endif
         if (getenv("G2_ORDSTAT")) {
