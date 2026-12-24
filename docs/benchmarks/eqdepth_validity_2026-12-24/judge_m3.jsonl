@@ -1,5 +1,75 @@
+{"pid": 21, "key": "0,1", "judge": "g2", "move": [12, 0], "score": 89, "depth": 14, "nodes": 10000000, "ms": 7995, "reason": "search", "sel": 14}
+{"pid": 52, "key": "4,9", "judge": "g2", "move": [11, 9], "score": -473, "depth": 14, "nodes": 10000000, "ms": 11284, "reason": "search", "sel": 37}
+{"pid": 21, "key": "0,1", "judge": "sw:0", "move": [4, 1], "score": 1, "depth": 31, "sel": 28, "nodes": 10000000, "ms": 14507}
+{"pid": 52, "key": "8,4", "judge": "g2", "move": [8, 6], "score": -296, "depth": 15, "nodes": 10000000, "ms": 10350, "reason": "search", "sel": 40}
+{"pid": 52, "key": "8,6", "judge": "g2", "move": [8, 4], "score": 434, "depth": 17, "nodes": 10000000, "ms": 10457, "reason": "search", "sel": 42}
+{"pid": 59, "key": "6,5", "judge": "g2", "move": [6, 4], "score": 0, "depth": 0, "nodes": 0, "ms": 0, "reason": "block-five", "sel": 0}
+{"pid": 59, "key": "6,5", "judge": "sw:0", "move": [6, 4], "score": -84, "depth": 6, "sel": 14, "nodes": 1026, "ms": 457}
+{"pid": 52, "key": "4,9", "judge": "sw:0", "move": [8, 8], "score": -45, "depth": 23, "sel": 42, "nodes": 10000000, "ms": 33237}
+{"pid": 72, "key": "3,8", "judge": "g2", "move": [2, 7], "score": 0, "depth": 0, "nodes": 0, "ms": 0, "reason": "block-five", "sel": 0}
+{"pid": 72, "key": "3,8", "judge": "sw:0", "move": [2, 7], "score": 20, "depth": 6, "sel": 10, "nodes": 202, "ms": 222}
+{"pid": 78, "key": "4,10", "judge": "g2", "move": [2, 10], "score": 0, "depth": 0, "nodes": 0, "ms": 0, "reason": "block-five", "sel": 0}
+{"pid": 78, "key": "4,10", "judge": "sw:0", "move": [2, 10], "score": -99, "depth": 6, "sel": 12, "nodes": 1377, "ms": 459}
+{"pid": 52, "key": "8,4", "judge": "sw:0", "move": [8, 6], "score": -94, "depth": 21, "sel": 40, "nodes": 10000000, "ms": 32402}
+{"pid": 78, "key": "11,14", "judge": "g2", "move": [8, 14], "score": -1204, "depth": 14, "nodes": 10000000, "ms": 10440, "reason": "search", "sel": 37}
+{"pid": 52, "key": "8,6", "judge": "sw:0", "move": [8, 4], "score": 12, "depth": 23, "sel": 46, "nodes": 10000000, "ms": 36850}
+{"pid": 80, "key": "5,9", "judge": "g2", "move": [7, 11], "score": 998, "depth": 15, "nodes": 10000000, "ms": 10107, "reason": "search", "sel": 40}
+{"pid": 94, "key": "3,3", "judge": "g2", "move": [3, 4], "score": -1279, "depth": 14, "nodes": 10000000, "ms": 9825, "reason": "search", "sel": 41}
+{"pid": 94, "key": "8,0", "judge": "g2", "move": [7, 1], "score": 0, "depth": 0, "nodes": 0, "ms": 0, "reason": "block-five", "sel": 0}
+{"pid": 94, "key": "8,0", "judge": "sw:0", "move": [7, 1], "score": -96, "depth": 6, "sel": 14, "nodes": 541, "ms": 489}
+{"pid": 78, "key": "11,14", "judge": "sw:0", "move": [9, 7], "score": -125, "depth": 19, "sel": 39, "nodes": 10000000, "ms": 29975}
+{"pid": 94, "key": "13,12", "judge": "g2", "move": [13, 13], "score": -1166, "depth": 16, "nodes": 10000000, "ms": 9731, "reason": "search", "sel": 39}
+{"pid": 94, "key": "3,3", "judge": "sw:0", "move": [2, 4], "score": -157, "depth": 23, "sel": 33, "nodes": 10000000, "ms": 19478}
+{"pid": 80, "key": "5,9", "judge": "sw:0", "move": [7, 9], "score": 182, "depth": 21, "sel": 45, "nodes": 10000000, "ms": 31211}
+{"pid": 110, "key": "3,5", "judge": "g2", "move": [2, 4], "score": 0, "depth": 0, "nodes": 0, "ms": 0, "reason": "block-five", "sel": 0}
+{"pid": 110, "key": "3,5", "judge": "sw:0", "move": [2, 4], "score": -7, "depth": 6, "sel": 15, "nodes": 487, "ms": 495}
+{"pid": 100, "key": "10,9", "judge": "g2", "move": [11, 10], "score": 527, "depth": 14, "nodes": 10000000, "ms": 11029, "reason": "search", "sel": 37}
+{"pid": 110, "key": "5,5", "judge": "sw:0", "move": [11, 9], "score": 29973, "depth": 23, "sel": 25, "nodes": 1343000, "ms": 5910}
+{"pid": 94, "key": "13,12", "judge": "sw:0", "move": [13, 13], "score": -141, "depth": 22, "sel": 39, "nodes": 10000000, "ms": 21863}
+{"pid": 110, "key": "5,5", "judge": "g2", "move": [11, 9], "score": 29974, "depth": 18, "nodes": 10000000, "ms": 11106, "reason": "search", "sel": 41}
+{"pid": 110, "key": "10,10", "judge": "g2", "move": [9, 9], "score": -1321, "depth": 15, "nodes": 10000000, "ms": 10715, "reason": "search", "sel": 38}
+{"pid": 100, "key": "10,9", "judge": "sw:0", "move": [8, 12], "score": -2, "depth": 24, "sel": 44, "nodes": 10000000, "ms": 35111}
+{"pid": 129, "key": "3,7", "judge": "g2", "move": [5, 11], "score": 719, "depth": 14, "nodes": 10000000, "ms": 9650, "reason": "search", "sel": 37}
+{"pid": 110, "key": "10,10", "judge": "sw:0", "move": [9, 9], "score": -102, "depth": 22, "sel": 52, "nodes": 10000000, "ms": 35611}
+{"pid": 132, "key": "8,11", "judge": "g2", "move": [6, 9], "score": -330, "depth": 18, "nodes": 10000000, "ms": 11606, "reason": "search", "sel": 43}
+{"pid": 137, "key": "9,7", "judge": "g2", "move": [8, 7], "score": 2572, "depth": 16, "nodes": 10000000, "ms": 11910, "reason": "search", "sel": 39}
+{"pid": 129, "key": "3,7", "judge": "sw:0", "move": [10, 4], "score": 19, "depth": 21, "sel": 49, "nodes": 10000000, "ms": 33979}
+{"pid": 140, "key": "7,8", "judge": "g2", "move": [9, 7], "score": 29968, "depth": 16, "nodes": 10000000, "ms": 12186, "reason": "search", "sel": 36}
+{"pid": 140, "key": "7,8", "judge": "sw:0", "move": [9, 7], "score": 29969, "depth": 28, "sel": 29, "nodes": 1126000, "ms": 5212}
+{"pid": 140, "key": "8,7", "judge": "sw:0", "move": [7, 4], "score": 29957, "depth": 26, "sel": 48, "nodes": 1251000, "ms": 4964}
+{"pid": 132, "key": "8,11", "judge": "sw:0", "move": [6, 9], "score": 14, "depth": 25, "sel": 38, "nodes": 10000000, "ms": 33722}
+{"pid": 137, "key": "9,7", "judge": "sw:0", "move": [8, 7], "score": 890, "depth": 24, "sel": 37, "nodes": 10000000, "ms": 28305}
+{"pid": 144, "key": "7,9", "judge": "g2", "move": [4, 12], "score": 0, "depth": 0, "nodes": 0, "ms": 0, "reason": "block-five", "sel": 0}
+{"pid": 144, "key": "7,9", "judge": "sw:0", "move": [4, 12], "score": -44, "depth": 6, "sel": 15, "nodes": 1496, "ms": 439}
+{"pid": 140, "key": "8,7", "judge": "g2", "move": [7, 4], "score": 29976, "depth": 15, "nodes": 10000000, "ms": 13320, "reason": "search", "sel": 38}
+{"pid": 144, "key": "3,3", "judge": "g2", "move": [5, 3], "score": -604, "depth": 15, "nodes": 10000000, "ms": 8120, "reason": "search", "sel": 39}
+{"pid": 161, "key": "8,5", "judge": "sw:0", "move": [6, 7], "score": 29971, "depth": 27, "sel": 27, "nodes": 3143000, "ms": 9648}
+{"pid": 161, "key": "8,5", "judge": "g2", "move": [6, 7], "score": 2991, "depth": 20, "nodes": 10000000, "ms": 10930, "reason": "search", "sel": 48}
+{"pid": 164, "key": "9,11", "judge": "g2", "move": [8, 7], "score": 29972, "depth": 17, "nodes": 10000000, "ms": 10316, "reason": "search", "sel": 38}
+{"pid": 170, "key": "4,12", "judge": "g2", "move": [4, 11], "score": -870, "depth": 15, "nodes": 10000000, "ms": 9555, "reason": "search", "sel": 38}
+{"pid": 164, "key": "9,11", "judge": "sw:0", "move": [8, 7], "score": 29971, "depth": 25, "sel": 27, "nodes": 3534000, "ms": 10700}
+{"pid": 144, "key": "3,3", "judge": "sw:0", "move": [5, 3], "score": -100, "depth": 22, "sel": 49, "nodes": 10000000, "ms": 26308}
+{"pid": 175, "key": "2,0", "judge": "g2", "move": [1, 0], "score": -35, "depth": 11, "nodes": 10000000, "ms": 7937, "reason": "search", "sel": 13}
+{"pid": 188, "key": "5,5", "judge": "g2", "move": [7, 5], "score": -178, "depth": 16, "nodes": 10000000, "ms": 10656, "reason": "search", "sel": 40}
+{"pid": 188, "key": "6,4", "judge": "g2", "move": [5, 5], "score": -435, "depth": 14, "nodes": 10000000, "ms": 10126, "reason": "search", "sel": 39}
+{"pid": 175, "key": "2,0", "judge": "sw:0", "move": [1, 0], "score": 0, "depth": 32, "sel": 27, "nodes": 10000000, "ms": 22123}
+{"pid": 170, "key": "4,12", "judge": "sw:0", "move": [12, 6], "score": -46, "depth": 23, "sel": 39, "nodes": 10000000, "ms": 33616}
+{"pid": 197, "key": "6,12", "judge": "g2", "move": [6, 11], "score": 2816, "depth": 18, "nodes": 10000000, "ms": 9473, "reason": "search", "sel": 42}
+{"pid": 198, "key": "3,5", "judge": "g2", "move": [2, 4], "score": 0, "depth": 0, "nodes": 0, "ms": 0, "reason": "block-five", "sel": 0}
+{"pid": 198, "key": "3,5", "judge": "sw:0", "move": [2, 4], "score": -7, "depth": 6, "sel": 15, "nodes": 487, "ms": 480}
+{"pid": 188, "key": "5,5", "judge": "sw:0", "move": [7, 5], "score": 10, "depth": 23, "sel": 44, "nodes": 10000000, "ms": 35126}
+{"pid": 198, "key": "5,5", "judge": "g2", "move": [11, 9], "score": 29974, "depth": 18, "nodes": 10000000, "ms": 11115, "reason": "search", "sel": 41}
+{"pid": 198, "key": "5,5", "judge": "sw:0", "move": [11, 9], "score": 29973, "depth": 23, "sel": 25, "nodes": 1343000, "ms": 6128}
+{"pid": 197, "key": "6,12", "judge": "sw:0", "move": [6, 11], "score": 303, "depth": 22, "sel": 49, "nodes": 10000000, "ms": 29207}
+{"pid": 198, "key": "10,10", "judge": "g2", "move": [9, 9], "score": -1321, "depth": 15, "nodes": 10000000, "ms": 11100, "reason": "search", "sel": 38}
+{"pid": 204, "key": "4,4", "judge": "sw:0", "move": [9, 5], "score": 29969, "depth": 20, "sel": 31, "nodes": 289000, "ms": 1724}
+{"pid": 188, "key": "6,4", "judge": "sw:0", "move": [4, 8], "score": 8, "depth": 24, "sel": 51, "nodes": 10000000, "ms": 37834}
+{"pid": 204, "key": "4,4", "judge": "g2", "move": [7, 5], "score": 29970, "depth": 16, "nodes": 10000000, "ms": 11595, "reason": "search", "sel": 37}
+{"pid": 198, "key": "10,10", "judge": "sw:0", "move": [9, 9], "score": -102, "depth": 22, "sel": 52, "nodes": 10000000, "ms": 36302}
+{"pid": 215, "key": "9,5", "judge": "g2", "move": [5, 6], "score": 3097, "depth": 17, "nodes": 10000000, "ms": 11763, "reason": "search", "sel": 41}
+{"pid": 221, "key": "11,9", "judge": "g2", "move": [12, 7], "score": 12, "depth": 15, "nodes": 10000000, "ms": 7952, "reason": "search", "sel": 40}
+{"pid": 221, "key": "12,2", "judge": "g2", "move": [13, 1], "score": 0, "depth": 0, "nodes": 0, "ms": 0, "reason": "block-five", "sel": 0}
 {"pid": 221, "key": "12,2", "judge": "sw:0", "move": [13, 1], "score": -72, "depth": 6, "sel": 12, "nodes": 299, "ms": 544}
-{"pid": 215, "key": "7,6", "judge": "sw:0", "move": [8, 6], "score": 179, "depth": 25, "sel": 50, "nodes": 10000000, "ms": 33243}
 {"pid": 228, "key": "7,9", "judge": "g2", "move": [4, 8], "score": 2243, "depth": 16, "nodes": 10000000, "ms": 12225, "reason": "search", "sel": 42}
 {"pid": 221, "key": "11,9", "judge": "sw:0", "move": [1, 5], "score": 12, "depth": 25, "sel": 53, "nodes": 10000000, "ms": 25975}
 {"pid": 230, "key": "8,1", "judge": "g2", "move": [7, 1], "score": 1534, "depth": 16, "nodes": 10000000, "ms": 14631, "reason": "search", "sel": 42}
@@ -42,12 +112,10 @@
 {"pid": 274, "key": "6,2", "judge": "sw:0", "move": [7, 3], "score": -22, "depth": 22, "sel": 46, "nodes": 10000000, "ms": 15912}
 {"pid": 302, "key": "7,5", "judge": "g2", "move": [4, 8], "score": 1169, "depth": 17, "nodes": 10000000, "ms": 5327, "reason": "search", "sel": 46}
 {"pid": 300, "key": "7,12", "judge": "sw:0", "move": [4, 2], "score": 264, "depth": 23, "sel": 39, "nodes": 10000000, "ms": 16367}
-{"pid": 309, "key": "13,3", "judge": "g2", "move": [1, 14], "score": 101, "depth": 15, "nodes": 10000000, "ms": 4848, "reason": "search", "sel": 23}
 {"pid": 300, "key": "10,5", "judge": "sw:0", "move": [11, 8], "score": 288, "depth": 22, "sel": 50, "nodes": 10000000, "ms": 14948}
 {"pid": 318, "key": "12,2", "judge": "g2", "move": [14, 3], "score": 607, "depth": 15, "nodes": 10000000, "ms": 4508, "reason": "search", "sel": 41}
 {"pid": 350, "key": "6,4", "judge": "g2", "move": [6, 8], "score": 29988, "depth": 14, "nodes": 507222, "ms": 257, "reason": "search", "sel": 16}
 {"pid": 350, "key": "6,4", "judge": "sw:0", "move": [6, 8], "score": 29987, "depth": 13, "sel": 11, "nodes": 17000, "ms": 310}
-{"pid": 309, "key": "13,3", "judge": "sw:0", "move": [4, 14], "score": 13, "depth": 23, "sel": 24, "nodes": 10000000, "ms": 10857}
 {"pid": 302, "key": "7,5", "judge": "sw:0", "move": [4, 8], "score": 136, "depth": 23, "sel": 43, "nodes": 10000000, "ms": 17460}
 {"pid": 351, "key": "2,0", "judge": "g2", "move": [1, 11], "score": -27, "depth": 13, "nodes": 10000000, "ms": 4545, "reason": "search", "sel": 17}
 {"pid": 351, "key": "4,0", "judge": "g2", "move": [1, 11], "score": -38, "depth": 13, "nodes": 10000000, "ms": 4334, "reason": "search", "sel": 17}
@@ -58,17 +126,9 @@
 {"pid": 384, "key": "3,3", "judge": "g2", "move": [9, 8], "score": 518, "depth": 15, "nodes": 10000000, "ms": 4657, "reason": "search", "sel": 40}
 {"pid": 403, "key": "3,0", "judge": "g2", "move": [6, 0], "score": 324, "depth": 14, "nodes": 10000000, "ms": 4249, "reason": "search", "sel": 27}
 {"pid": 351, "key": "11,14", "judge": "sw:0", "move": [1, 11], "score": 0, "depth": 32, "sel": 27, "nodes": 10000000, "ms": 10304}
-{"pid": 403, "key": "14,11", "judge": "g2", "move": [13, 9], "score": 273, "depth": 14, "nodes": 10000000, "ms": 4176, "reason": "search", "sel": 27}
 {"pid": 403, "key": "3,0", "judge": "sw:0", "move": [7, 3], "score": 12, "depth": 23, "sel": 26, "nodes": 10000000, "ms": 8455}
 {"pid": 384, "key": "3,3", "judge": "sw:0", "move": [9, 8], "score": 32, "depth": 23, "sel": 44, "nodes": 10000000, "ms": 14841}
-{"pid": 409, "key": "5,4", "judge": "g2", "move": [8, 10], "score": 836, "depth": 16, "nodes": 10000000, "ms": 5911, "reason": "search", "sel": 41}
-{"pid": 403, "key": "14,11", "judge": "sw:0", "move": [13, 7], "score": 13, "depth": 22, "sel": 26, "nodes": 10000000, "ms": 8355}
 {"pid": 409, "key": "7,9", "judge": "g2", "move": [6, 9], "score": -1516, "depth": 15, "nodes": 10000000, "ms": 5787, "reason": "search", "sel": 39}
-{"pid": 411, "key": "4,7", "judge": "sw:0", "move": [6, 8], "score": 29973, "depth": 24, "sel": 25, "nodes": 440000, "ms": 1031}
-{"pid": 411, "key": "4,7", "judge": "g2", "move": [6, 8], "score": 29976, "depth": 15, "nodes": 10000000, "ms": 6510, "reason": "search", "sel": 35}
-{"pid": 411, "key": "4,9", "judge": "g2", "move": [3, 9], "score": 29976, "depth": 14, "nodes": 10000000, "ms": 6406, "reason": "search", "sel": 33}
-{"pid": 409, "key": "5,4", "judge": "sw:0", "move": [7, 9], "score": 70, "depth": 23, "sel": 39, "nodes": 10000000, "ms": 16269}
-{"pid": 411, "key": "4,9", "judge": "sw:0", "move": [5, 7], "score": 29973, "depth": 28, "sel": 25, "nodes": 3124000, "ms": 5435}
 {"pid": 411, "key": "5,8", "judge": "sw:0", "move": [4, 9], "score": 29951, "depth": 23, "sel": 30, "nodes": 368000, "ms": 746}
 {"pid": 433, "key": "8,14", "judge": "g2", "move": [9, 13], "score": 0, "depth": 0, "nodes": 0, "ms": 0, "reason": "block-five", "sel": 0}
 {"pid": 433, "key": "8,14", "judge": "sw:0", "move": [9, 13], "score": 157, "depth": 6, "sel": 13, "nodes": 485, "ms": 205}
