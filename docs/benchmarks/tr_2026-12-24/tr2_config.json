@@ -1,0 +1,43 @@
+{
+ "args": {
+  "a": "cmd:/root/se2/pbrain-g2-tr+max_node=1000000+p_vct_pct=2+p_ts_pct=2+p_rs_tr=2+p_rs_lmr=125@g2n1m",
+  "b": "se2-sw1-n1m",
+  "rule": "renju",
+  "check": 7,
+  "tc": 30000,
+  "match_ms": 0,
+  "time_factor": 3.0,
+  "time_margin": 1.0,
+  "openings": "/mnt/project-files/novel-search/sameeval2/nnbal44.txt",
+  "opening_moves": 3,
+  "seed": 2025,
+  "no_swap": false,
+  "concurrency": 4,
+  "out": "/root/se2/oh_tr2_nn",
+  "protocol_log": false,
+  "quiet": true,
+  "resume": true
+ },
+ "A": {
+  "name": "g2n1m",
+  "cmd": "/root/se2/pbrain-g2-tr",
+  "cwd": "/home/user/G-2025_group1",
+  "info": {
+   "max_node": "1000000",
+   "p_vct_pct": "2",
+   "p_ts_pct": "2",
+   "p_rs_tr": "2",
+   "p_rs_lmr": "125"
+  }
+ },
+ "B": {
+  "cmd": "/root/se2/s1.sh",
+  "cwd": "/root/se2",
+  "pre_delay": 0.15,
+  "info": {
+   "max_node": 1000000
+  },
+  "note": "16.137: 同じ、100 万ノード",
+  "name": "se2-sw1-n1m"
+ }
+}

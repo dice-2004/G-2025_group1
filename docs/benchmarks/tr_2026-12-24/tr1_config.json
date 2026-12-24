@@ -1,0 +1,43 @@
+{
+ "args": {
+  "a": "cmd:/home/user/diag/bin/tr/pbrain-g2+max_node=1000000+p_vct_pct=2+p_ts_pct=2+p_rs_tr=1+p_rs_lmr=120@g2tr1",
+  "b": "sw1-n1m",
+  "rule": "renju",
+  "check": 7,
+  "tc": 30000,
+  "match_ms": 0,
+  "time_factor": 3.0,
+  "time_margin": 1.0,
+  "openings": "/home/user/repo/bench/openings/renju_nnbal44.txt",
+  "opening_moves": 3,
+  "seed": 2025,
+  "no_swap": false,
+  "concurrency": 2,
+  "out": "/home/user/diag/tr/oh_tr1_nn_m1",
+  "protocol_log": false,
+  "quiet": true,
+  "resume": true
+ },
+ "A": {
+  "name": "g2tr1",
+  "cmd": "/home/user/diag/bin/tr/pbrain-g2",
+  "cwd": "/home/user/repo",
+  "info": {
+   "max_node": "1000000",
+   "p_vct_pct": "2",
+   "p_ts_pct": "2",
+   "p_rs_tr": "1",
+   "p_rs_lmr": "120"
+  }
+ },
+ "B": {
+  "cmd": "/home/user/diag/sw/s1.sh",
+  "cwd": "/home/user/rapfi-bin",
+  "info": {
+   "max_node": 1000000
+  },
+  "pre_delay": 0.5,
+  "note": "診断 (16.104): 同じ Rapfi で RAPFI_SWAP=1",
+  "name": "sw1-n1m"
+ }
+}

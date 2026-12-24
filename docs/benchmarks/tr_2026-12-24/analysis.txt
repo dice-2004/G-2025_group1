@@ -1,0 +1,23 @@
+# 16.140 TR の 100 万ノード 176 升 (sw1-n1m 相手、対照 n_a = ../sameeval2_2026-12-23/n_m1 + n_m2 + c_b44_m1)
+# python3 bench/sameeval2/an2.py $BASE VAR_nn,VAR_b44
+
+tr1_nn_m1.jsonl.gz,tr1_b44_m1.jsonl.gz: paired 176  S_v 28.4% vs S0(same cells) 31.2%  d -2.8% (SE 3.2%)  f -0.15 (SE 0.17)  black d +0.5/88  white d -5.5/88
+tr1_nn_m1.jsonl.gz: paired 88  S_v 16.5% vs S0(same cells) 23.9%  d -7.4% (SE 4.7%)  f -0.28 (SE 0.18)  black d +0.0/44  white d -6.5/44
+tr1_b44_m1.jsonl.gz: paired 88  S_v 40.3% vs S0(same cells) 38.6%  d +1.7% (SE 4.4%)  f 0.15 (SE 0.39)  black d +0.5/44  white d +1.0/44
+g2 move time mean 0.402 s (n 4933, max 1.94)
+op move time mean 0.596 s (n 4970, max 2.52)
+
+tr2_nn_m2.jsonl.gz,tr2_b44_m2.jsonl.gz: paired 176  S_v 31.0% vs S0(same cells) 31.2%  d -0.3% (SE 3.5%)  f -0.02 (SE 0.19)  black d +1.5/88  white d -2.0/88
+tr2_nn_m2.jsonl.gz: paired 88  S_v 22.2% vs S0(same cells) 23.9%  d -1.7% (SE 5.5%)  f -0.07 (SE 0.21)  black d +3.0/44  white d -4.5/44
+tr2_b44_m2.jsonl.gz: paired 88  S_v 39.8% vs S0(same cells) 38.6%  d +1.1% (SE 4.3%)  f 0.10 (SE 0.38)  black d -1.5/44  white d +2.5/44
+g2 move time mean 0.488 s (n 5002, max 3.48)
+op move time mean 0.667 s (n 5037, max 2.45)
+
+# 届く深さの合わせ (dcal.py、486 局面、100 万ノード、vct_pct=0,ts_pct=0、4 並列)
+def [] pos 486 depth 12.708 nodes 992402 ms 464 nps 2137347
+tr1_100 [rs_tr=1] pos 486 depth 12.442 nodes 991894 ms 492 nps 2017606
+tr2_100 [rs_tr=2] pos 486 depth 12.389 nodes 992227 ms 528 nps 1878324
+tr1_120 [rs_tr=1,rs_lmr=120] pos 486 depth 12.702 nodes 992097 ms 491 nps 2021504
+tr2_120 [rs_tr=2,rs_lmr=120] pos 486 depth 12.611 nodes 992116 ms 539 nps 1841428
+tr2_130 [rs_tr=2,rs_lmr=130] pos 486 depth 12.759 nodes 991520 ms 585 nps 1695860
+tr2_125 [rs_tr=2,rs_lmr=125] pos 486 depth 12.710 nodes 989603 ms 645 nps 1535307

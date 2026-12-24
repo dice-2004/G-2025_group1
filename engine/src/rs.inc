@@ -440,6 +440,32 @@ static const int16_t rs_zero_tab[P4_COUNT][P4_COUNT][82];
 static int rs_fast_on, rs_tf_on;
 static int rs_ord_on, rs_ovs_on;   // rs_ovs_on: 案 OV (静的な点の倍率が 16 でない)   // 案 OH (15.81): 手設計の並べ方の点を使うか (rs_fast_on のときだけ)
 static int32_t rs_ordm[3][PIDX_COUNT], rs_ordo[3][PIDX_COUNT];   // 自分が打つときの点・相手の形を止めるときの点 (× rs_ord 済み)   // rs_tf_on: 案 TF (置換表の手を先に読んで生成を遅らせる) を使うか
+// 案 TR (16.140): 削りの式の「何手目」を、2 つの並べ方のうち良い方の順位にする (読む順は今の混ぜた点のまま変えない)。
+//   rs_tr = 1: 今の順 (読んだ手の数 searched) と、静的な点 (形の式 value) だけで並べた順の小さい方。静的な点が前に置く手は軽く削る。
+//   rs_tr = 2: 静的な点だけの順と、表の点 (score − 静的な分。置換表の手は数えない) だけの順の小さい方 (16.138 のもとの形。今の順より大きくなることもある)。
+//   順位は生成した手の中で数え、同じ点なら今の順で前の手を上にする。返すのは 0 始まりの順位で、1 (2 手目扱い) より小さくしない。
+//   削りの合計は p_rs_lmr (基本の係数) を上げて、100 万ノードで届く深さが既定と同じになるように合わせる。
+static inline int rs_tr_rank(const Move *list, int n, int i, int searched) {
+    const int vi = list[i].value;
+    int a = 0;
+    if (sp.rs_tr == 2 && !rs_ord_on) {
+        for (int k = 0; k < n && a < 63; k++)
+            if (k != i && (list[k].value > vi || (list[k].value == vi && k < i))) a++;
+        const int sc = rs_ovs_on ? sp.rs_ovs : 16, di = list[i].score - sc * vi;
+        int d = 0;
+        for (int k = 0; k < n && d < a; k++) {
+            if (k == i) continue;
+            const int dk = list[k].score - sc * list[k].value;
+            if (dk >= (1 << 26)) continue;   // 置換表の手
+            if (dk > di || (dk == di && k < i)) d++;
+        }
+        if (d < a) a = d;
+    } else {
+        for (int k = 0; k < n && a < searched; k++)
+            if (k != i && (list[k].value > vi || (list[k].value == vi && k < i))) a++;
+    }
+    return a < 1 ? 1 : a;
+}
 // 葉の近道を広げる (止めの手の後の葉・相手に活四の点が残る葉も盤を動かさずに評価する。17 章)。評価が盤そのものを見る設定では使わない
 static int rs_p5_on;
 // 探索の始め (search_root_main) に呼ぶ。設定と評価の表が変わっていてもここで作り直す
@@ -1476,7 +1502,8 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         if (rd_j2 < 0 && searched == 2) rd_j2 = i;
 #endif
         if (sp.rs_lmr && depth >= 2 * RSU && searched >= 1 + (ply == 0) && !(p1 & 2)) {
-            float base = rs_lmr_tab[dp < 63 ? dp : 63][searched < 63 ? searched + 1 : 63];
+            const int sn = sp.rs_tr ? rs_tr_rank(list, n, i, searched) : searched;   // 案 TR: 削りの「何手目」(既定は読んだ順)
+            float base = rs_lmr_tab[dp < 63 ? dp : 63][sn < 63 ? sn + 1 : 63];
             r = (int)(base * ((c->id & 1) && sp.rs_hlmr ? sp.rs_hlmr : sp.rs_lmr) * RSU / 200);   // 案 CH: 奇数番の補助スレッドは削りの強さ rs_hlmr
             if (dzon && (sp.rs_dzm & 2)) r = r * sp.rs_dzl / 100;   // 案 MD
             if (ttpv) r -= RSU / 2 * sp.rs_rpv / 100;
