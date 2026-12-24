@@ -1,0 +1,8 @@
+base: 176 cells, S0 = 31.2%
+docs/benchmarks/svcal_2026-12-24/svpm_nn_m1.jsonl.gz,docs/benchmarks/svcal_2026-12-24/svpm_b44_m1.jsonl.gz: paired 176  S_v 33.0% vs S0(same cells) 31.2%  d +1.7% (SE 3.5%)  f 0.09 (SE 0.19)  black d +3.0/88  white d +0.0/88
+docs/benchmarks/svcal_2026-12-24/svpm_nn_m1.jsonl.gz: paired 88  S_v 27.8% vs S0(same cells) 23.9%  d +4.0% (SE 5.7%)  f 0.15 (SE 0.22)  black d +2.0/44  white d +1.5/44
+docs/benchmarks/svcal_2026-12-24/svpm_b44_m1.jsonl.gz: paired 88  S_v 38.1% vs S0(same cells) 38.6%  d -0.6% (SE 4.1%)  f -0.05 (SE 0.36)  black d +1.0/44  white d -1.5/44
+docs/benchmarks/svcal_2026-12-24/svmi_nn_m1.jsonl.gz,docs/benchmarks/svcal_2026-12-24/svmi_b44_m1.jsonl.gz: paired 176  S_v 29.3% vs S0(same cells) 31.2%  d -2.0% (SE 3.3%)  f -0.11 (SE 0.18)  black d +1.5/88  white d -5.0/88
+docs/benchmarks/svcal_2026-12-24/svmi_nn_m1.jsonl.gz: paired 88  S_v 17.6% vs S0(same cells) 23.9%  d -6.2% (SE 5.2%)  f -0.24 (SE 0.20)  black d +2.0/44  white d -7.5/44
+docs/benchmarks/svcal_2026-12-24/svmi_b44_m1.jsonl.gz: paired 88  S_v 40.9% vs S0(same cells) 38.6%  d +2.3% (SE 4.0%)  f 0.20 (SE 0.35)  black d -0.5/44  white d +2.5/44
+docs/benchmarks/svcal_2026-12-24/sv0_b44_m1.jsonl.gz: paired 88  S_v 40.9% vs S0(same cells) 38.6%  d +2.3% (SE 4.6%)  f 0.20 (SE 0.40)  black d +0.5/44  white d +1.5/44
