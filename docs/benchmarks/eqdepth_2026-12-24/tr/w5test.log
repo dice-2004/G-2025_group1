@@ -1,0 +1,6 @@
+23 手 9 E6 {'四': 1} g2@100k=D14 g2@300k=HIT g2@1000k=HIT g2:rs_lmr=0@100k=HIT g2:rs_dfx=1@100k=HIT g2:rs_mcp=0,rs_fut=0@100k=F4 g2:rs_r3=0@100k=HIT g2:rs_ext3=8@100k=HIT g2:rs_ext4=4@100k=HIT sw:0@100k=HIT sw:512@100k=HIT
+68 手 3 G7 {} g2@100k=H6 g2@300k=H5 g2@1000k=H5 g2:rs_lmr=0@100k=H5 g2:rs_dfx=1@100k=J6 g2:rs_mcp=0,rs_fut=0@100k=HIT g2:rs_r3=0@100k=H5 g2:rs_ext3=8@100k=H5 g2:rs_ext4=4@100k=H5 sw:0@100k=HIT sw:512@100k=H5
+137 手 15 L11 {'活三': 1} g2@100k=J8 g2@300k=J8 g2@1000k=J8 g2:rs_lmr=0@100k=J8 g2:rs_dfx=1@100k=J8 g2:rs_mcp=0,rs_fut=0@100k=J8 g2:rs_r3=0@100k=HIT g2:rs_ext3=8@100k=J8 g2:rs_ext4=4@100k=H7 sw:0@100k=HIT sw:512@100k=J8
+337 手 1 I6 {'活三': 1} g2@100k=H7 g2@300k=F12 g2@1000k=HIT g2:rs_lmr=0@100k=HIT g2:rs_dfx=1@100k=E10 g2:rs_mcp=0,rs_fut=0@100k=HIT g2:rs_r3=0@100k=HIT g2:rs_ext3=8@100k=HIT g2:rs_ext4=4@100k=E10 sw:0@100k=HIT sw:512@100k=HIT
+411 手 1 G9 {'活三': 1} g2@100k=E10 g2@300k=E10 g2@1000k=E10 g2:rs_lmr=0@100k=E10 g2:rs_dfx=1@100k=E10 g2:rs_mcp=0,rs_fut=0@100k=HIT g2:rs_r3=0@100k=E10 g2:rs_ext3=8@100k=E10 g2:rs_ext4=4@100k=E10 sw:0@100k=HIT sw:512@100k=E10
+局面 5 当たり: g2@100k=0 g2@300k=1 g2@1000k=2 g2:rs_lmr=0@100k=2 g2:rs_dfx=1@100k=1 g2:rs_mcp=0,rs_fut=0@100k=3 g2:rs_r3=0@100k=3 g2:rs_ext3=8@100k=2 g2:rs_ext4=4@100k=1 sw:0@100k=5 sw:512@100k=2
