@@ -338,6 +338,46 @@ static int features(Rule rule) {
 }
 
 // 各行の局面で、近くの空点に打った後の静的評価 (打った側から見た値) を良い順に出す (評価の確認用)
+// 突き合わせ検査 (THINKING_LOG 15.85): 局面ごとに、空点の 4 方向合成の形 (pat4)・空点の値・候補 (near)・黒の禁じ手を出す。
+// bench/xcheck/p4cmp.py が古典 Rapfi の TRACEBOARD と比べる。1 行 = 1 局面 ("x,y x,y ...")
+static int p4dump(Rule rule) {
+    static Board b;
+    char line[8192];
+    pattern_init(&rule);
+    while (fgets(line, sizeof line, stdin)) {
+        board_init(&b, 15, &rule);
+        char *s = line;
+        int x, y, k;
+        while (sscanf(s, " %d,%d%n", &x, &y, &k) == 2) { board_move(&b, to_pos(x, y)); s += k; }
+        printf("P %d %d %d %d\n", b.nmoves, (int)b.vsum[BLACK], (int)b.vsum[WHITE], evaluate(&b));
+        for (int c = BLACK; c <= WHITE; c++) {
+            printf("C%d ", c);
+            for (int yy = 0; yy < 15; yy++)
+                for (int xx = 0; xx < 15; xx++) {
+                    int q = to_pos(xx, yy);
+                    if (b.cell[q] != EMPTY) { putchar('#'); continue; }
+                    int p4 = b.pat4[c][q];
+                    putchar(p4 ? 'A' + P4_FIVE - p4 : '.');
+                }
+            printf("\nV%d", c);
+            for (int yy = 0; yy < 15; yy++)
+                for (int xx = 0; xx < 15; xx++) {
+                    int q = to_pos(xx, yy);
+                    printf(" %d", b.cell[q] == EMPTY ? g_cell_value[c][b.pidx[c][q]] : 0);
+                }
+            printf("\n");
+        }
+        printf("N ");
+        for (int yy = 0; yy < 15; yy++)
+            for (int xx = 0; xx < 15; xx++) { int q = to_pos(xx, yy); putchar(b.cell[q] != EMPTY ? '#' : b.near[q] ? '*' : '.'); }
+        printf("\nF ");
+        for (int yy = 0; yy < 15; yy++)
+            for (int xx = 0; xx < 15; xx++) { int q = to_pos(xx, yy); putchar(b.cell[q] != EMPTY ? '#' : board_is_forbidden(&b, q) ? 'X' : '.'); }
+        printf("\n");
+    }
+    return 0;
+}
+
 static int evalmoves(Rule rule) {
     static Board b;
     char line[8192];
@@ -912,6 +952,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "features")) return features(rule);
     if (!strcmp(argv[1], "lambda3")) return lambda3(rule, argc > 3 ? atoi(argv[3]) : 20, argc > 4 ? atoi(argv[4]) : 400);
     if (!strcmp(argv[1], "evalmoves")) return evalmoves(rule);
+    if (!strcmp(argv[1], "p4dump")) return p4dump(rule);
     if (!strcmp(argv[1], "pairfeat")) return pairfeat(rule);
     if (!strcmp(argv[1], "candfeat")) return candfeat(rule);
     if (!strcmp(argv[1], "moverank")) return moverank(rule);
