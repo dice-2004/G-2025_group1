@@ -1506,6 +1506,19 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     cs.rootPass = 0;
     for (int p = 0; p < NCELL; p++) cs.rootidx[p] = -1;
     cs_root_candidates(b);
+    if (cs.nroot == 0) {
+        // 禁じ手でない空点もない (黒番で残りがすべて本当の禁じ手): 番地の昇順で最初の空点。どれでも負けなので読まない
+        for (int y = 0; y < b->size; y++)
+            for (int x = 0; x < b->size; x++)
+                if (b->cell[to_pos(x, y)] == EMPTY) {
+                    res->move = res->pv[0] = to_pos(x, y);
+                    res->pvlen = 1;
+                    res->score = cs_mated_in(2);
+                    res->reason = "cs";
+                    res->ms = (int)(now_ms() - c->t0);
+                    return;
+                }
+    }
     for (int i = 0; i < cs.nroot; i++) cs.rootidx[cs.root[i].pos] = i;
     res->move = cs.root[0].pos;
     res->score = 0;
