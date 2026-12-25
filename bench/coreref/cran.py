@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """cref.py の結果から段ごとの基準の表を作る。
   cran.py tree P300K.jsonl [PD8.jsonl]   届く深さ・木の大きさ・節点の種類ごとの幅・1 手目で切れる率
+  cran.py games A:B:DIR[,DIR2] ...        段の版どうしの対局 (A = 新しい段)。得点率・SE・16.142 の判定
   cran.py auc RUN.jsonl LAB.txt          踏み込みの見分け (手の後の相手の値の AUC、LAB = "pid lab" 1 行ずつ、RUN と同じ順の局面)
 """
 import sys, json, math, statistics as stt
@@ -52,6 +53,27 @@ def auc(f, lab):
         if not bad or not good: continue
         a = sum((b > g) + 0.5 * (b == g) for b in bad for g in good) / (len(bad) * len(good))
         print('%-4s AUC %.2f (踏み込み %d、良い手 %d)' % (st, a, len(bad), len(good)))
+def games(specs):
+    tot = 0.0
+    for sp in specs:
+        a, b, dirs = sp.split(':', 2)
+        sc = []
+        for d in dirs.split(','):
+            try: G = [json.loads(l) for l in open(d.rstrip('/') + '/games.jsonl') if l.strip()]
+            except FileNotFoundError: continue
+            for g in G:
+                ab = ('rc-%s-' % a) in g['black']; w = g['winner']
+                sc.append(0.5 if w in (None, 'draw') else (1.0 if (w == 'black') == ab else 0.0))
+        if not sc: continue
+        n = len(sc); m = sum(sc) / n; se = stt.pstdev(sc) / math.sqrt(n) if n > 1 else float('nan')
+        g = m - 0.5; z = g / se if se else float('nan')
+        v = '力が付く' if z >= 2 else '弱くなる' if z <= -2 else '差が見えない' if abs(z) < 1 else '小さい差'
+        elo = -400 * math.log10(1 / m - 1) if 0 < m < 1 else float('nan')
+        tot += elo if elo == elo else 0
+        print('%s 対 %s: %d 局 得点 %.1f%% g %+.1f%% (SE %.1f%%, z %.1f) Elo %+.0f -> %s' % (a, b, n, 100 * m, 100 * g, 100 * se, z, elo, v))
+    print('Elo の和 %+.0f' % tot)
+
 if __name__ == '__main__':
     if sys.argv[1] == 'tree': tree(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
     elif sys.argv[1] == 'auc': auc(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == 'games': games(sys.argv[2:])
