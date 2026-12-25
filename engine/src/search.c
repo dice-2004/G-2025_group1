@@ -763,6 +763,7 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "rs_kb")) sp.rs_kb = (int)v;
     else if (!strcmp(name, "rs_ovs")) sp.rs_ovs = (int)v;
     else if (!strcmp(name, "ev_bl")) g_evbl = (int)v;
+    else if (!strcmp(name, "ev_f33")) g_eval_f33 = (int)v;
     else if (!strcmp(name, "rs_ord")) sp.rs_ord = (int)v;
     else if (!strcmp(name, "rs_ordd")) sp.rs_ordd = (int)v;
     else if (!strcmp(name, "rs_po")) sp.rs_po = (int)v;
