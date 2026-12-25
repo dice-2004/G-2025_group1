@@ -543,6 +543,7 @@ static struct {
     int rs_qn, rs_qnd, rs_qnm, rs_qnr, rs_qnx, rs_qna;   // 案 QN: 相手のパス後 2 手目の脅威 (null の読み) が出た節点を延長 (THINKING_LOG 16.54)
     int rs_dd;          // 案 GJ: 残り rs_dd 手未満の PV でない節点で、読んで切れなかった三・四と同じ線の同じ種類の脅威を読まない (0 = 使わない)
     int rs_kb;          // rs の速い生成で killer に足す点 (既定 4096 = 1 << 12。案 GC の確かめ)
+    int rs_mcn, rs_mci;   // 案 OW (15.89): 細い節点 (rs_mep) の手数の上限 = rs_mcn + 良くなっていれば rs_mci (rs_mcn = 0 なら使わない)
     int rs_ovs;         // 案 OV (15.82): 速い生成の並べ方の静的な点の倍率 (既定 16。小さくすると履歴が相対的に強くなる)
     int rs_ord, rs_ordd;   // 案 OH (15.81): 速い生成の並べ方の静的な点を、手設計の点 (g_ord_value) × rs_ord × (自分 + 相手 × rs_ordd/100) に替える (0 = 使わない、既定)
     int smp_solver;     // 1 = 複数スレッドのとき、最後のスレッドを詰み専用にする (自分の VCT を長く調べ、主スレッドの最善手の後の相手の VCT を確かめ続ける)
@@ -764,6 +765,8 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "rs_ovs")) sp.rs_ovs = (int)v;
     else if (!strcmp(name, "ev_bl")) g_evbl = (int)v;
     else if (!strcmp(name, "ev_f33")) g_eval_f33 = (int)v;
+    else if (!strcmp(name, "rs_mcn")) sp.rs_mcn = (int)v;
+    else if (!strcmp(name, "rs_mci")) sp.rs_mci = (int)v;
     else if (!strcmp(name, "rs_ord")) sp.rs_ord = (int)v;
     else if (!strcmp(name, "rs_ordd")) sp.rs_ordd = (int)v;
     else if (!strcmp(name, "rs_po")) sp.rs_po = (int)v;
