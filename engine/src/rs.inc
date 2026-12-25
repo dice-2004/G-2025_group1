@@ -1,8 +1,9 @@
 // 探索の組み直し (THINKING_LOG 14 章、仕様は docs/RS_SPEC.md)。search.c から #include する。2026-12-04 から既定で有効 (`p_rs=0` で前の探索)。
 //
 // 表なし Rapfi (G2 の評価と手の並べ方で動かした Rapfi) が同じノード数で G2 より強いことから、その探索の考え方を
-// 言葉の仕様に書き起こし、G2 の盤・評価・手の生成の上に一から組んだもの。Rapfi のコードと定数は使っていない
-// (定数はすべてここで決め、同じノード数の対局で合わせる)。
+// 言葉の仕様に書き起こし、G2 の盤・評価・手の生成の上に一から組んだもの。Rapfi のコードは使っていない。
+// 定数はここで決め、同じノード数の対局で合わせた。ただし、細い節点 (rs_mep・rs_mepw、既定で有効) の手数の上限 mc13 = 3 + 深さ^1.3 だけは
+// Rapfi と同じ式と値で、G2 の測定から決め直している (THINKING_LOG 15.89)。
 // 段階ごとに調整値で入り切りでき、各段階を同じノード数で表なし Rapfi と比べる:
 //   S1 骨組み: 端数の深さ (1 手 = RSU)、置換表、全部の候補 (相手の活三・四には受けと自分の四)、葉は近くの四の静止探索 (ns_ql)
 //   S2 手ごとの削り (rs_lmr)、S3 手数の枝刈り (rs_mcp)、S4 子の見切りと VCF での見切り (rs_fut / rs_raz)、
@@ -477,7 +478,7 @@ static void rs_fast_init(void) {
                  !sp.rs_rctx && !sp.rs_rf3 && !sp.rs_rf4 && !sp.rs_rvit && !sp.rs_lz && !sp.rs_rkill && !sp.rs_fu && !sp.rs_seed && !sp.rs_seedr && !sp.rs_seedx;
     // 案 TF: 生成の後・1 手目の前に並びを使う設定 (ProbCut・rs_po・rs_f4d・rs_only・rs_rpol・rs_gap・singular) や、表をスレッドで共有する設定では使わない
 #ifndef G2_TRACE
-    rs_tf_on = rs_fast_on && sp.rs_tf > 0 && !sp.rs_pc && !sp.rs_po && !sp.rs_f4d && !sp.rs_only && !sp.rs_rpol && !sp.rs_gap && !sp.rs_se && !sp.rs_rshare && !sp.rs_rcol;
+    rs_tf_on = rs_fast_on && sp.rs_tf > 0 && !sp.rs_pc && !sp.rs_po && !sp.rs_f4d && !sp.rs_only && !sp.rs_rpol && !sp.rs_gap && !sp.rs_rshare && !sp.rs_rcol;
 #else
     rs_tf_on = 0;
 #endif
@@ -1111,7 +1112,7 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
         mcp_lim = sp.rs_ma + sp.rs_mb * depth * depth / (RSU * RSU * 10);
         if (!improving) mcp_lim = mcp_lim * 2 / 3;
         if (mcp_lim < 2) mcp_lim = 2;
-        // 案 HA (16.55): 手数の枝刈りの手数を深さの 1.3 乗で伸ばす (今は 2 乗で、残り 4 手で 22 手・6 手で 42 手とほぼ刈らない)。
+        // 案 HA (16.55): 手数の枝刈りの手数を深さの 1.3 乗で伸ばす (Rapfi と同じ式。15.89 で決め直し中。今は 2 乗で、残り 4 手で 22 手・6 手で 42 手とほぼ刈らない)。
         // 手数 = (3 + 残り手数^1.3) × rs_mcs/100、良くなっていない節点は半分。読んだ手がこの数 − 1 に達したら、四のほかは読まない
         // 案 HD: 局面の脅威の状態で手数を替える。相手が三・四を作れる空点 (pat4 が活三以上) が rs_mcpt 個以上ある節点 (受けの手が要る節点) は
         // 今までの広い手数のまま、少ない節点 (静かな節点) だけ HA の手数で強く刈る (0 = いつも HA)
@@ -1476,27 +1477,6 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_seedx;
         if (l2 && sp.rs_l2x > ext && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_l2x;
         if (tzon && sp.rs_tzx > ext && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = sp.rs_tzx;
-        // 案 EW: singular 延長 (置換表の手のほかが、置換表の値より少し下の窓にも届かなければ、その手だけが良い = 延長)。
-        // 届いた場合: 窓が beta 以上なら複数の手で切れる (multi-cut) として返し、置換表の値が beta 以上ならこの手を少し浅く読む
-        if (sp.rs_se && q == ttmove && excl < 0 && ply > 0 && ply < MAX_PLY && depth >= sp.rs_se * RSU && tthit &&
-            (ttflag == TT_LOWER || ttflag == TT_EXACT) && ttv > -SCORE_WIN_MIN && ttv < SCORE_WIN_MIN && e.depth >= depth - sp.rs_sete) {
-            int sbeta = ttv - sp.rs_sem * depth / RSU;
-            int sd = depth * sp.rs_sed / 100;
-            c->excl[ply] = q;
-            int sv = rs_pvs(c, sbeta - 1, sbeta, sd, ply, 0, cut);
-            c->excl[ply] = -1;
-            if (c->stop) return 0;
-            c->natt[ply] = four ? 2 : three ? 1 : 0, c->mvty[ply] = four ? 3 : three ? 2 : defend ? 1 : 0;
-            if (sv < sbeta) {
-                rs_stat[9]++;
-                int se = (!is_pv && sv < sbeta - sp.rs_sedm) ? sp.rs_sex2 : sp.rs_sex;
-                if (se > ext && 2 * (ply + depth / RSU) < sp.ext_limit * c->root_depth) ext = se;
-            } else if (sp.rs_semc && sbeta >= beta) {
-                return sbeta;
-            } else if (ttv >= beta) {
-                ext -= sp.rs_seneg;
-            }
-        }
         int nd = depth - RSU + ext, v;
 
         // S2: 手ごとの削り (最初の手以外、根では 3 手目から)
@@ -1592,26 +1572,6 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             }
             if (dom) r += sp.rs_domr;
             if (sp.rs_lmrd && !four && depth > sp.rs_lmrdd * RSU) r += (depth - sp.rs_lmrdd * RSU) * sp.rs_lmrd / 100;   // 超えた 1 手ごとに rs_lmrd % 手
-            // 案 MK (16.113): rs_mepm ビット 8: MG の細い節点 (nar) では Rapfi 型の削りの式も使う (ME の 3 つの部品を深いところだけで)
-            if (sp.rs_rl || (nar && (sp.rs_mepm & 8))) {
-                // 案 ME (16.108): Rapfi 型の削りの式 (考え方だけ借り、ここで書き直した)。項ごとの効き目は Rapfi の側で確かめた
-                // (Rapfi の削りを G2 の式に替えると wk2 の長い詰み 56 → 30: 四・三を削らない −9、基本の強さ −7、遠い受けの手 −6、根の alpha を上げない節点 −4)
-                float rf = 0.69f * rs_lmr_tab[dp < 63 ? dp : 63][searched < 63 ? searched + 1 : 63];   // 基本 (自然対数の積 × 0.69)
-                if (is_pv) rf = rf > 1.0f ? rf - 1.0f : 0.0f;                                           // PV は 1 段少なく
-                else if (!improving && rf > 1.0f) rf += 1.0f;                                         // 良くなっていない節点は 1 段多く
-                if (ttpv) rf -= 0.71f;
-                if ((ply & 1) && best >= -c->ralpha) rf += 0.99f;   // 根の相手の手番で、もう根の alpha を下回らせる手が見つかっている
-                if (cut && !(!op_threat && ply < MAX_PLY && (q == c->killer[ply][0] || q == c->killer[ply][1]) && a4 < P4_FLEX3)) rf += 1.8f;
-                if (op_threat && d4 < P4_BLOCK4) {   // 相手の活三があるのに受けにならない手: 相手・自分の直前の手から遠いほど多く削る
-                    if (prev >= 0 && cheb_dist(q, prev) > 4) rf += 2.07f;
-                    if (lastown >= 0 && cheb_dist(q, lastown) > 4) rf += 0.93f;
-                }
-                if (!op_threat && ply >= 2 && c->natt[ply - 2] && (a4 >= P4_FLEX3 || (lastown >= 0 && cheb_dist(q, lastown) <= 4 && a4 >= P4_FLEX2_2X))) rf -= 0.41f;   // 攻めの続き
-                int rq = (int)(rf * RSU);
-                if (sp.rs_rh) rq -= c->history[me][q] / sp.rs_rh;
-                if ((sp.rs_rlm & 1) && searched >= hm_lim && !four) rq += sp.rs_wr;   // HN も残す (ビット 1)
-                r = rq;
-            }
             if (r < -RSU) r = -RSU;
             if (r < 0) r = 0;   // (今は延長にはしない)
             if (r > nd - RSU) r = nd - RSU > 0 ? nd - RSU : 0;

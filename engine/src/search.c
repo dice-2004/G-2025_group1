@@ -447,24 +447,7 @@ static inline int evaluate_sums_raw(const Board *b, int me, const int32_t *vsum,
 
 // 案 MU (16.125): G2 は自分の攻め (三) を好み、相手の伸びる点を先に取らない (16.124)。G2 の評価式を入れた Rapfi も三を好むので評価の形から来る (16.125)。
 // 手番側の和と相手側の和の扱いの差 (opp_scale 49/64・手番別の脅威の加点) を、色を入れ替えた評価との差の半分で消し、手番の点は定数 symt で残す。sym % だけ混ぜる
-// 案 PV (15.85): 突き合わせ検査で見つけた葉の評価の違い。診断用の古典 Rapfi (sw1) の葉は「今の局面の値 × 137/256 + 1 手前の局面の値 (今の手番から見て) × 122/256」
-// (白は 138/125) で、相手側の割合・手番の点・脅威の加点がない (自分と相手の空点の値の差だけ)。G2 の葉は今の局面だけを見て、相手側 49/64・手番の点・脅威の加点を使う。
-// ev_bl = 1: sw1 と同じ形 (空点の値の差を 2 つの局面で混ぜる)、2: G2 の評価を 2 つの局面で混ぜる、3: 空点の値の差だけ (混ぜない)。既定 0 (今のまま)
-static int g_evbl;
 static inline int evaluate_sums(const Board *b, int me, const int32_t *vsum, const int16_t (*p4cnt)[P4_COUNT]) {
-    if (g_evbl) {
-        int op = opp_color(me), wc = me == BLACK ? 137 : 138, wp = me == BLACK ? 122 : 125;
-        const int32_t *pv;
-        const int16_t (*pc)[P4_COUNT];
-        if (vsum != b->vsum) pv = b->vsum, pc = (const int16_t (*)[P4_COUNT])b->p4cnt;   // 盤を動かさない葉: 1 手前 = 今の盤
-        else if (b->nmoves > 0) pv = b->sums_before[b->nmoves - 1].vsum, pc = (const int16_t (*)[P4_COUNT])b->sums_before[b->nmoves - 1].p4cnt;
-        else pv = vsum, pc = p4cnt;
-        if (g_evbl == 1) return (int)(((long)wc * (vsum[me] - vsum[op]) + (long)wp * (pv[me] - pv[op])) / 256);
-        if (g_evbl == 3) return vsum[me] - vsum[op];
-        int vc = evaluate_sums_raw(b, me, vsum, p4cnt), vp = -evaluate_sums_raw(b, op, pv, pc);
-        if (vc <= -15000 || vc >= 15000) return vc;
-        return (wc * vc + wp * vp) / 256;
-    }
     int v = evaluate_sums_raw(b, me, vsum, p4cnt);
     const EvalParams *w = &g_eval_params;
     if (w->sym && v > -15000 && v < 15000) {
@@ -527,7 +510,7 @@ static struct {
     int smp_pick;       // 1 = 補助スレッドの結果 (勝ちの読み切り・より深い反復) も使う
     int smp_par;        // 1 = 複数スレッドのとき、ルートの詰み探索 (df-pn・ts) の間も補助スレッドに αβ を読ませる
     // 探索の組み直し (rs.inc、THINKING_LOG 14 章)
-    int rs, rs_ql, rs_c5, rs_lmr, rs_rpv, rs_rcut, rs_r4, rs_r3, rs_rh, rs_mcp, rs_ma, rs_mb, rs_triv, rs_fut, rs_raz, rs_hist, rs_iir, rs_aimp, rs_ttext, rs_root, rs_ext3, rs_ext4, rs_tact, rs_nm, rs_nmd, rs_fu, rs_rpol, rs_rcm, rs_rhc, rs_rfu, rs_rf3, rs_rf4, rs_hp, rs_hpd, rs_rshare, rs_rage, rs_rctx, rs_rfold, rs_tred, rs_tredm, rs_rcol, rs_rkill, rs_lz, rs_lzr, rs_lzq, rs_rvit, rs_e3s, rs_e3m, rs_only, rs_onlyt, rs_hlmr, rs_hrcm, rs_warm, rs_qlp, rs_qlq, rs_seed, rs_seedd, rs_seedr, rs_seedm, rs_seedx, rs_seedt, rs_loc, rs_locd, rs_tdef, rs_vol, rs_volpv, rs_asym, rs_l2, rs_l2d, rs_l2n, rs_l2c, rs_l2m, rs_l2x, rs_l2p, rs_razd, rs_se, rs_sete, rs_sem, rs_sed, rs_sedm, rs_sex, rs_sex2, rs_semc, rs_seneg, rc, rc_ql, rc_lmr, rc_rt, rc_rd, rc_rh, rc_ma, rc_mb, rc_fut, rc_raz, rc_razd, rc_se, rc_sem, rc_dx, rs_tz, rs_tzd, rs_tzn, rs_tzx, rs_tzr, rs_tzv, rs_tzvd, rs_tzvn, ws_pct, ws_ver, ws_tact, ws_ext3, ws_dmax, rs_tactd, rs_tactr, soft_early, early_ply;
+    int rs, rs_ql, rs_c5, rs_lmr, rs_rpv, rs_rcut, rs_r4, rs_r3, rs_rh, rs_mcp, rs_ma, rs_mb, rs_triv, rs_fut, rs_raz, rs_hist, rs_iir, rs_aimp, rs_ttext, rs_root, rs_ext3, rs_ext4, rs_tact, rs_nm, rs_nmd, rs_fu, rs_rpol, rs_rcm, rs_rhc, rs_rfu, rs_rf3, rs_rf4, rs_hp, rs_hpd, rs_rshare, rs_rage, rs_rctx, rs_rfold, rs_tred, rs_tredm, rs_rcol, rs_rkill, rs_lz, rs_lzr, rs_lzq, rs_rvit, rs_e3s, rs_e3m, rs_only, rs_onlyt, rs_hlmr, rs_hrcm, rs_warm, rs_qlp, rs_qlq, rs_seed, rs_seedd, rs_seedr, rs_seedm, rs_seedx, rs_seedt, rs_loc, rs_locd, rs_tdef, rs_vol, rs_volpv, rs_asym, rs_l2, rs_l2d, rs_l2n, rs_l2c, rs_l2m, rs_l2x, rs_l2p, rs_razd, rc, rc_ql, rc_lmr, rc_rt, rc_rd, rc_rh, rc_ma, rc_mb, rc_fut, rc_raz, rc_razd, rc_se, rc_sem, rc_dx, rs_tz, rs_tzd, rs_tzn, rs_tzx, rs_tzr, rs_tzv, rs_tzvd, rs_tzvn, ws_pct, ws_ver, ws_tact, ws_ext3, ws_dmax, rs_tactd, rs_tactr, soft_early, early_ply;
     int rs_fast;        // 1 = rs の手の生成・並べ方の点・最初の手の選び出しを 1 回の繰り返しで (速さだけ。同じ木。0 = 前の作り、確かめ用)
     int rs_po, rs_pod;  // 案 GC: 1 手先の評価で上位 rs_po 手を並べ直す (残り 2〜rs_pod 手の、置換表の手がない節点。0 = 使わない)
     int rs_f4d, rs_f4dd;  // 案 GD: 置換表の手がない残り 2〜rs_f4dd 手の節点で、ただの四の並べ方の点を rs_f4d 下げる (0 = 使わない)
@@ -535,7 +518,7 @@ static struct {
     int rs_tc, rs_tcm;  // 案 GF/GI: 残り rs_tc 手未満の PV でない節点で、1 手目の後は脅威の手 (四・三・ふさぐ手) だけ読む。1 手目が alpha − rs_tcm 未満の時だけ (0 = 使わない)
     int rs_lf, rs_lfa;  // 案 GH: 残り rs_lf 手未満の節点で、削る静かな手は葉まで削る (rs_lfa = 1 なら削りのない残り 2 手の節点でも 2 手目以降を葉で見る)
     int rs_mcpf, rs_mcs, rs_mcpt, rs_mcdk, rs_mcpk, rs_qr, rs_qrt, rs_wm, rs_ws, rs_wd, rs_wk, rs_wr, rs_tq, rs_tqr, rs_sv, rs_sr, rs_su, rs_wl, rs_pp, rs_pm, rs_ht;   // rs_ht: 案 HT (置換表に順位がない all 節点で、残り rs_ht 手以下なら、同じ祖父母の下のいとこ節点の順位を使う)
-    int rs_htx, rs_htl, rs_htt, rs_wq, rs_wx, rs_wy, rs_wym, rs_e4d, rs_py, rs_pyd, rs_pyp, rs_pym, rs_lmrd, rs_lmrdd, rs_ia, rs_xd, rs_xdm, rs_xsm, rs_ic, rs_icd, rs_pc, rs_pcd, rs_pcr, rs_pcn, rs_pcm, rs_lb, rs_lbm, rs_cc, rs_cct, rs_idd, rs_idr, rs_idm, rs_kc, rs_xe, rs_ts, rs_tsm, rs_nr, rs_nrr, rs_cv, rs_cvr, rs_cvd, rs_cvm, rs_aw, rs_awm, rs_xa, rs_xu, rs_xdr, rs_mpv, rs_mpvw, rs_mpvm, rs_mr, rs_mrd, rs_mrn, rs_sd, rs_sdp, rs_sdx, rs_r4x, rs_r4xp, rs_e4p, rs_e4pm, rs_rxd, rs_xd2, rs_hd, rs_hdu, rs_hdd, rs_hdm, rs_lvt, rs_lvk, rs_lvr, rs_p1, rs_p1d, rs_dom, rs_domd, rs_domk, rs_domr, rs_le, rs_lem, rs_lp, rs_lpn, rs_fx, rs_fxd, rs_fxm, rs_pvx, rs_bk, rs_bkt, rs_bkn, rs_bkm, rs_b43, rs_b43d, rs_dz, rs_dzl, rs_dzm, rs_rl, rs_rlm, rs_mcx, ws_me, rs_mep, rs_mepm, rs_mepc, rs_mepw, rs_mepk, rs_meps, rs_mepg, rs_dfr, rs_dft, rs_dfp, rs_dfm, rs_mepd, rs_tf, rs_mvt, rs_mva, rs_mvd, rs_trp, rs_sq, rs_sqk, rs_sqm, rs_ans, rs_anst, rs_dfx, rs_razm, rs_razq, rs_lnf, rs_lnfd, rs_xq, rs_xqw, rs_xqm, rs_etc, rs_etcd, rs_etcm;   // rs_etc..: 案 NF (子の局面の置換表で先に切る ETC、ビット 1 数えるだけ・2 切る、残り rs_etcd 手以上、16.133)   // rs_xq..: 案 XQ (葉の値を、熱い点を rs_xq 手交換した後の評価と rs_xqw % 混ぜる。|葉の値 − 窓| が rs_xqm 点以内の葉だけ (0 = すべて)、15.64)   // rs_lnf/rs_lnfd: 案 NE (孤立した四を読まない、ビット 1 非 PV・2 PV、相手の形 rs_lnfd 未満の点だけ、16.132)   // rs_tf: 案 TF (速さ、残り rs_tf 手以下の節点で置換表の手を先に読み、切れたら手を生成しない。木は同じ、0 = 使わない、17.14)   // rs_mv*: 案 MW (MG の P を根の側の形勢で選ぶ、16.126、差なし)   // rs_mepd: 案 MS (MG の細い節点で相手の形が rs_mepd 以上の点の受けを手数の枝刈りから外す、16.123)   // rs_df*: 案 MR (根が押されているとき根に近い相手の節点の静かな手の削りを減らす、16.122)   // rs_mepg: 案 MN (根が白のとき MG の細い節点で、相手の三・四の点 1 個ごとに手数を rs_mepg/10 手足す = HG の幅を白番だけ、16.116)   // rs_mepk/rs_meps: 案 MM (根の反復の深さが rs_mepk を超えた rs_meps 段ごとに MG の P を 1 手遅らせる、16.114)   // rs_mep/rs_mepm: 案 MG (根から rs_mep 手目より深い節点だけ細い形、ビット 1: PV は広いまま、16.110)   // ws_me: 案 MF (勝ちを読む探索 ws を ME の形に、16.109)   // rs_rl/rs_rlm: 案 ME (Rapfi 型の削りの式、ビット 1: HN も残す、16.108)  rs_mcx: 案 ME の手数の枝刈りで四も刈る   // rs_dz/rs_dzl/rs_dzm: 案 MD (手番側の静的評価の大きさが rs_dz 以上の節点だけ、手数の枝刈りを HA に (ビット 1)・削りを rs_dzl % に (ビット 2)、16.107)   // rs_b43/rs_b43d: 案 MC (相手に四三の点があり活三がない節点は受けと自分の四だけ生成、残り rs_b43d 手以上、16.105)   // rs_bk..: 案 MB (相手の形が rs_bkt 以上の点をふさぐ手の削った読みが alpha − rs_bk 点以内で落ちたら読み直す。相手の三・四の点が rs_bkn 以上の節点だけ。rs_bkm ビット 1: 元の深さで、0: 削りを 1 段減らして、16.103)   // rs_fx..: 案 LX (前の読みで置換表の手と違う手が alpha を超えた節点を、次に深く読むとき rs_fx/4 段延ばす。残り rs_fxd 手以上、rs_fxm ビット 1: PV の節点も) rs_pvx: 案 LY (PV の節点を rs_pvx/4 段延ばす)、16.98   // rs_lp/rs_lpn: 案 LP (1 手目が alpha を超えなかった節点で、反駁の読み筋の先頭 rs_lpn 手のどれとも生きた窓を共有しない静かな手を rs_lp/4 段多く削る、16.97)   // rs_le/rs_lem: 案 LE (1 手目が alpha を超えなかった節点で、反駁の手と同じ関係する窓に入らない静かな手を rs_le/4 段多く削る。rs_lem ビット 2: 相手の直前の手の窓に入る手も残す、16.96)   // rs_dom..: 案 LD (支配された点: 関係する窓がすべて 1 本の線にあり、その窓をすべて含みもっと多くの窓を持つ空点が同じ線にある手。ビット 1 読まない・2 rs_domr/4 段削る・4 関係する窓のない点も、残り rs_domd 手以上、窓は石 rs_domk 個以上、16.95)   // rs_p1/rs_p1d: 案 LB (根から rs_p1d 手目までの刈り込みを止める、ビット 1 手数・2 削り・4 節点、16.91)   // rs_lvt/rs_lvk: 案 KA (三以上を作れる点が rs_lvt 点以上の葉の評価を rs_lvk % 0 に寄せる、16.89)   // rs_hd..: 案 JC (親の削りが rs_hdu 以上で親の手が悪くなっていなければ 1 段深く、rs_hdd 以上で評価の和が rs_hdm より上なら 1 段浅く、16.87)   // rs_xd2: 案 JB (IB で最善 + rs_xd2 より上の手は 2 段深く読み直す、16.86)   // rs_rxd: 案 IZ (根で削った手が alpha を rs_xdm 点以上超えたら 1 段深く読み直す、rs_root と組、16.85)   // rs_r4x/rs_r4xp: 案 IW (根から rs_r4xp 手目までの四を rs_r4x/4 段延長、16.84)   // rs_sd..: 案 IV (PV の 1 手目の値が前の反復の値より rs_sd 点以上落ちたら rs_sdx/4 段深く読み直す、根から rs_sdp 手目まで、16.83)   // rs_mr..: 案 IU (手数で切る手でも打った後の静的評価が alpha + rs_mr より上なら rs_mrn 手まで残す、残り rs_mrd 手以上、16.82)   // rs_mpv..: 案 IT (根の 2 番目の手を alpha − rs_mpvw の窓で正確に読み、2 反復の平均が rs_mpvm 点以上高ければその手を打つ、16.81)   // rs_xdr: 案 IS (IB の深く読み直す基準を alpha にする、16.80)   // rs_xu: 案 IR (削っていない 2 手目以降が alpha を最善 + rs_xdm 以上超えたら 1 段深く確かめる、ビット 1 非 PV・2 PV、16.79)   // rs_xa: 案 IQ (削りが 1 段の手がわずかに alpha を超えたら読み直さない、16.78)   // rs_aw/rs_awm: 案 IP (根の窓を外れたら rs_aw 点から倍々に広げ、rs_awm 点を超えたら全幅、16.77)   // rs_cv..: 案 IO (子の置換表の値で手ごとに削りを ±rs_cvr/4 段、16.76)   // rs_nr/rs_nrr: 案 IN (削りが rs_nrr/4 段以上の手が alpha − rs_nr 点以内で落ちたら、削りを 1 段減らして読み直す、16.75)   // rs_ts/rs_tsm: 案 IM (置換表の深さが 1 段足りなくても、beta より rs_ts 点上の下限 (ビット 1) / alpha より rs_ts 点下の上限 (ビット 2) なら返す、16.74)   // rs_xe: 案 IL (延長する三の削った読みは延長なしの深さから削り、alpha を超えたら延長した深さで読み直す、16.73)   // rs_kc: 案 IK (削りが rs_kc/4 段以上の手が alpha を超えたら、先に削りを半分にして読み直す、16.72)   // rs_idd/idr/idm: 案 IJ (置換表の手のない残り rs_idd 手以上の節点で rs_idr 手浅く先に読んで最初の手を決める、16.71)   // rs_cc/rs_cct: 案 IH (同じ祖父母の下で孫の手数の節点が rs_cct 回より多く beta を超えていたら、四でない手を rs_cc/4 段多く削る、16.70)   // rs_lb/rs_lbm: 案 IG (削った読みが alpha を超えた手の履歴を読み直しの結果で上げ下げ、強さ %、16.69)   // rs_pc..: 案 IF (rs の ProbCut: 残り rs_pcd 手以上の非 PV 節点で、上位 rs_pcn 手を rs_pcr 手浅く beta + rs_pc の窓で読み、超えたら切る。rs_pcm ビット 1: 三・四の手だけ、16.67)   // rs_ic/rs_icd: 案 IC (cut 節点で置換表の手がなく、残り rs_icd 手以上なら rs_ic/4 段浅く読む、16.66)   // rs_xd..: 案 IB (削った読みが alpha を超えて読み直すとき、最善より rs_xdm 点以上良ければ 1 段深く、rs_xsm 点未満の上回りなら 1 段浅く読み直す、16.65)   // rs_ia: 案 IA (1 手目が alpha を超えなかった節点で、その反駁の手と同じ線の 4 マス以内に入らない静かな手を rs_ia/4 段多く削る、16.64)   // rs_lmrd/rs_lmrdd: 案 HZ (残りの深さが rs_lmrdd 手を超える節点で、超えた 1 手ごとに四でない手を rs_lmrd % 手多く削る、16.63)   // rs_py..: 案 HY (反復ごとに先に rs_py 段深い細い読み (HA の手数の枝刈り rs_pym) をして根の手を並べ替える。置換表には rs_pyp/4 段浅く残す。rs_pyd 段目から、16.62)   // rs_e4d: 案 HX (相手に活三があるときの四 = 受けの四を rs_e4d/4 段延長、16.61)   // rs_pp/rs_pm: 案 HP (HN の後ろの手を rs_pp 段で先に確かめ、alpha - rs_pm を超えなければ済ませる)   // rs_sv/sr/su: 案 HR (前の読みとの値の差が rs_sv 点未満で種類も同じなら安定。安定なら rs_sr/4 段多く、不安定なら rs_su/4 段少なく削る)   // rs_tq/rs_tqr: 案 HQ (浅い読みの上限が alpha より rs_tq 点下なら rs_tqr/4 段多く削る)   // rs_wm/ws/wd/wr: 案 HM/HN (既定 HN: rs_wm=200, rs_wr=4。16.56。rs_wr = 0 なら HM で打ち切る。幅の記憶: 惜しいの幅 rs_wm 点、余裕 rs_ws 手、前の読みが rs_wd/4 手浅いまで使う)   // rs_qr/rs_qrt: 案 HK (静かな節点で 2 手目以降を rs_qr/4 手多く削る)   // rs_mcpk: 案 HG (相手の三・四の点 1 個ごとに HA の手数を rs_mcpk/10 手足す)   // rs_mcdk: 案 HF (手数を超えても、相手の形が rs_mcdk 以上の点をふさぐ手は四と同じく残す、0 = 残さない)   // rs_mcpt: 案 HD (相手の三・四の点がこの数以上の節点は HA を使わない、0 = いつも)   // 案 HA: 手数の枝刈りの式 (0 = 今の 2 乗、1 = 深さの 1.3 乗で半分) と倍率 (%)
+    int rs_htx, rs_htl, rs_htt, rs_wq, rs_wx, rs_wy, rs_wym, rs_e4d, rs_py, rs_pyd, rs_pyp, rs_pym, rs_lmrd, rs_lmrdd, rs_ia, rs_xd, rs_xdm, rs_xsm, rs_ic, rs_icd, rs_pc, rs_pcd, rs_pcr, rs_pcn, rs_pcm, rs_lb, rs_lbm, rs_cc, rs_cct, rs_idd, rs_idr, rs_idm, rs_kc, rs_xe, rs_ts, rs_tsm, rs_nr, rs_nrr, rs_cv, rs_cvr, rs_cvd, rs_cvm, rs_aw, rs_awm, rs_xa, rs_xu, rs_xdr, rs_mpv, rs_mpvw, rs_mpvm, rs_mr, rs_mrd, rs_mrn, rs_sd, rs_sdp, rs_sdx, rs_r4x, rs_r4xp, rs_e4p, rs_e4pm, rs_rxd, rs_xd2, rs_hd, rs_hdu, rs_hdd, rs_hdm, rs_lvt, rs_lvk, rs_lvr, rs_p1, rs_p1d, rs_dom, rs_domd, rs_domk, rs_domr, rs_le, rs_lem, rs_lp, rs_lpn, rs_fx, rs_fxd, rs_fxm, rs_pvx, rs_bk, rs_bkt, rs_bkn, rs_bkm, rs_b43, rs_b43d, rs_dz, rs_dzl, rs_dzm, rs_mcx, ws_me, rs_mep, rs_mepm, rs_mepc, rs_mepw, rs_mepk, rs_meps, rs_mepg, rs_dfr, rs_dft, rs_dfp, rs_dfm, rs_mepd, rs_tf, rs_mvt, rs_mva, rs_mvd, rs_trp, rs_sq, rs_sqk, rs_sqm, rs_ans, rs_anst, rs_dfx, rs_razm, rs_razq, rs_lnf, rs_lnfd, rs_xq, rs_xqw, rs_xqm, rs_etc, rs_etcd, rs_etcm;   // rs_etc..: 案 NF (子の局面の置換表で先に切る ETC、ビット 1 数えるだけ・2 切る、残り rs_etcd 手以上、16.133)   // rs_xq..: 案 XQ (葉の値を、熱い点を rs_xq 手交換した後の評価と rs_xqw % 混ぜる。|葉の値 − 窓| が rs_xqm 点以内の葉だけ (0 = すべて)、15.64)   // rs_lnf/rs_lnfd: 案 NE (孤立した四を読まない、ビット 1 非 PV・2 PV、相手の形 rs_lnfd 未満の点だけ、16.132)   // rs_tf: 案 TF (速さ、残り rs_tf 手以下の節点で置換表の手を先に読み、切れたら手を生成しない。木は同じ、0 = 使わない、17.14)   // rs_mv*: 案 MW (MG の P を根の側の形勢で選ぶ、16.126、差なし)   // rs_mepd: 案 MS (MG の細い節点で相手の形が rs_mepd 以上の点の受けを手数の枝刈りから外す、16.123)   // rs_df*: 案 MR (根が押されているとき根に近い相手の節点の静かな手の削りを減らす、16.122)   // rs_mepg: 案 MN (根が白のとき MG の細い節点で、相手の三・四の点 1 個ごとに手数を rs_mepg/10 手足す = HG の幅を白番だけ、16.116)   // rs_mepk/rs_meps: 案 MM (根の反復の深さが rs_mepk を超えた rs_meps 段ごとに MG の P を 1 手遅らせる、16.114)   // rs_mep/rs_mepm: 案 MG (根から rs_mep 手目より深い節点だけ細い形、ビット 1: PV は広いまま、16.110)   // ws_me: 案 MF (勝ちを読む探索 ws を ME の形に、16.109)   // rs_rl/rs_rlm: 案 ME (Rapfi 型の削りの式、ビット 1: HN も残す、16.108)  rs_mcx: 案 ME の手数の枝刈りで四も刈る   // rs_dz/rs_dzl/rs_dzm: 案 MD (手番側の静的評価の大きさが rs_dz 以上の節点だけ、手数の枝刈りを HA に (ビット 1)・削りを rs_dzl % に (ビット 2)、16.107)   // rs_b43/rs_b43d: 案 MC (相手に四三の点があり活三がない節点は受けと自分の四だけ生成、残り rs_b43d 手以上、16.105)   // rs_bk..: 案 MB (相手の形が rs_bkt 以上の点をふさぐ手の削った読みが alpha − rs_bk 点以内で落ちたら読み直す。相手の三・四の点が rs_bkn 以上の節点だけ。rs_bkm ビット 1: 元の深さで、0: 削りを 1 段減らして、16.103)   // rs_fx..: 案 LX (前の読みで置換表の手と違う手が alpha を超えた節点を、次に深く読むとき rs_fx/4 段延ばす。残り rs_fxd 手以上、rs_fxm ビット 1: PV の節点も) rs_pvx: 案 LY (PV の節点を rs_pvx/4 段延ばす)、16.98   // rs_lp/rs_lpn: 案 LP (1 手目が alpha を超えなかった節点で、反駁の読み筋の先頭 rs_lpn 手のどれとも生きた窓を共有しない静かな手を rs_lp/4 段多く削る、16.97)   // rs_le/rs_lem: 案 LE (1 手目が alpha を超えなかった節点で、反駁の手と同じ関係する窓に入らない静かな手を rs_le/4 段多く削る。rs_lem ビット 2: 相手の直前の手の窓に入る手も残す、16.96)   // rs_dom..: 案 LD (支配された点: 関係する窓がすべて 1 本の線にあり、その窓をすべて含みもっと多くの窓を持つ空点が同じ線にある手。ビット 1 読まない・2 rs_domr/4 段削る・4 関係する窓のない点も、残り rs_domd 手以上、窓は石 rs_domk 個以上、16.95)   // rs_p1/rs_p1d: 案 LB (根から rs_p1d 手目までの刈り込みを止める、ビット 1 手数・2 削り・4 節点、16.91)   // rs_lvt/rs_lvk: 案 KA (三以上を作れる点が rs_lvt 点以上の葉の評価を rs_lvk % 0 に寄せる、16.89)   // rs_hd..: 案 JC (親の削りが rs_hdu 以上で親の手が悪くなっていなければ 1 段深く、rs_hdd 以上で評価の和が rs_hdm より上なら 1 段浅く、16.87)   // rs_xd2: 案 JB (IB で最善 + rs_xd2 より上の手は 2 段深く読み直す、16.86)   // rs_rxd: 案 IZ (根で削った手が alpha を rs_xdm 点以上超えたら 1 段深く読み直す、rs_root と組、16.85)   // rs_r4x/rs_r4xp: 案 IW (根から rs_r4xp 手目までの四を rs_r4x/4 段延長、16.84)   // rs_sd..: 案 IV (PV の 1 手目の値が前の反復の値より rs_sd 点以上落ちたら rs_sdx/4 段深く読み直す、根から rs_sdp 手目まで、16.83)   // rs_mr..: 案 IU (手数で切る手でも打った後の静的評価が alpha + rs_mr より上なら rs_mrn 手まで残す、残り rs_mrd 手以上、16.82)   // rs_mpv..: 案 IT (根の 2 番目の手を alpha − rs_mpvw の窓で正確に読み、2 反復の平均が rs_mpvm 点以上高ければその手を打つ、16.81)   // rs_xdr: 案 IS (IB の深く読み直す基準を alpha にする、16.80)   // rs_xu: 案 IR (削っていない 2 手目以降が alpha を最善 + rs_xdm 以上超えたら 1 段深く確かめる、ビット 1 非 PV・2 PV、16.79)   // rs_xa: 案 IQ (削りが 1 段の手がわずかに alpha を超えたら読み直さない、16.78)   // rs_aw/rs_awm: 案 IP (根の窓を外れたら rs_aw 点から倍々に広げ、rs_awm 点を超えたら全幅、16.77)   // rs_cv..: 案 IO (子の置換表の値で手ごとに削りを ±rs_cvr/4 段、16.76)   // rs_nr/rs_nrr: 案 IN (削りが rs_nrr/4 段以上の手が alpha − rs_nr 点以内で落ちたら、削りを 1 段減らして読み直す、16.75)   // rs_ts/rs_tsm: 案 IM (置換表の深さが 1 段足りなくても、beta より rs_ts 点上の下限 (ビット 1) / alpha より rs_ts 点下の上限 (ビット 2) なら返す、16.74)   // rs_xe: 案 IL (延長する三の削った読みは延長なしの深さから削り、alpha を超えたら延長した深さで読み直す、16.73)   // rs_kc: 案 IK (削りが rs_kc/4 段以上の手が alpha を超えたら、先に削りを半分にして読み直す、16.72)   // rs_idd/idr/idm: 案 IJ (置換表の手のない残り rs_idd 手以上の節点で rs_idr 手浅く先に読んで最初の手を決める、16.71)   // rs_cc/rs_cct: 案 IH (同じ祖父母の下で孫の手数の節点が rs_cct 回より多く beta を超えていたら、四でない手を rs_cc/4 段多く削る、16.70)   // rs_lb/rs_lbm: 案 IG (削った読みが alpha を超えた手の履歴を読み直しの結果で上げ下げ、強さ %、16.69)   // rs_pc..: 案 IF (rs の ProbCut: 残り rs_pcd 手以上の非 PV 節点で、上位 rs_pcn 手を rs_pcr 手浅く beta + rs_pc の窓で読み、超えたら切る。rs_pcm ビット 1: 三・四の手だけ、16.67)   // rs_ic/rs_icd: 案 IC (cut 節点で置換表の手がなく、残り rs_icd 手以上なら rs_ic/4 段浅く読む、16.66)   // rs_xd..: 案 IB (削った読みが alpha を超えて読み直すとき、最善より rs_xdm 点以上良ければ 1 段深く、rs_xsm 点未満の上回りなら 1 段浅く読み直す、16.65)   // rs_ia: 案 IA (1 手目が alpha を超えなかった節点で、その反駁の手と同じ線の 4 マス以内に入らない静かな手を rs_ia/4 段多く削る、16.64)   // rs_lmrd/rs_lmrdd: 案 HZ (残りの深さが rs_lmrdd 手を超える節点で、超えた 1 手ごとに四でない手を rs_lmrd % 手多く削る、16.63)   // rs_py..: 案 HY (反復ごとに先に rs_py 段深い細い読み (HA の手数の枝刈り rs_pym) をして根の手を並べ替える。置換表には rs_pyp/4 段浅く残す。rs_pyd 段目から、16.62)   // rs_e4d: 案 HX (相手に活三があるときの四 = 受けの四を rs_e4d/4 段延長、16.61)   // rs_pp/rs_pm: 案 HP (HN の後ろの手を rs_pp 段で先に確かめ、alpha - rs_pm を超えなければ済ませる)   // rs_sv/sr/su: 案 HR (前の読みとの値の差が rs_sv 点未満で種類も同じなら安定。安定なら rs_sr/4 段多く、不安定なら rs_su/4 段少なく削る)   // rs_tq/rs_tqr: 案 HQ (浅い読みの上限が alpha より rs_tq 点下なら rs_tqr/4 段多く削る)   // rs_wm/ws/wd/wr: 案 HM/HN (既定 HN: rs_wm=200, rs_wr=4。16.56。rs_wr = 0 なら HM で打ち切る。幅の記憶: 惜しいの幅 rs_wm 点、余裕 rs_ws 手、前の読みが rs_wd/4 手浅いまで使う)   // rs_qr/rs_qrt: 案 HK (静かな節点で 2 手目以降を rs_qr/4 手多く削る)   // rs_mcpk: 案 HG (相手の三・四の点 1 個ごとに HA の手数を rs_mcpk/10 手足す)   // rs_mcdk: 案 HF (手数を超えても、相手の形が rs_mcdk 以上の点をふさぐ手は四と同じく残す、0 = 残さない)   // rs_mcpt: 案 HD (相手の三・四の点がこの数以上の節点は HA を使わない、0 = いつも)   // 案 HA: 手数の枝刈りの式 (0 = 今の 2 乗、1 = 深さの 1.3 乗で半分) と倍率 (%)
     int rs_tr;   // rs_tr: 案 TR (16.140、削りの「何手目」を 2 つの並べ方の良い方の順位にする。1 = 今の順と静的な点の順、2 = 静的な点の順と表の点の順。0 = 使わない)
     int rs_svk, rs_sva, rs_svm, rs_svp;   // rs_sv*: 案 SV (削った読みが alpha 以下の手を rs_svk 手に 1 手、元の深さで確かめ、文脈ごとの外れの割合で削りを ±rs_sva/4 段まで動かす。rs_svm ビット 1: 増やす・2: 減らす、rs_svp: 文脈の割合を全体へ寄せる強さ (外れの回数)。その対局の探索の中で数えた値だけを使う、16.138)
     int f3_opw, f3_opb;   // 案 CW (16.54): 根の手番が白/黒の時だけ評価の cnt_f3_op (相手の活三の点の数の減点) をこの値にする (-1 = 変えない)
@@ -569,7 +552,6 @@ static struct {
     int ttfirst;    // 1 = 置換表の手を手の生成の前に読み、切れなければ生成する (段階的な手の生成。速さだけ)
     int tfut, tfut_margin;   // 残り深さ 1 の節点で評価が alpha - tfut_margin 以下なら、四でない手 (1 = 自分のただの三も、2 = 相手の三の点の受けも) を読まない
     int vz, vz_depth, vz_nodes, vz_keep, vz_pv, vz_root, vz_root_nodes, vz_tact;   // 相手の VCT の証明の圏 (dfpn_vct_zone) の外の手を読まない。vz_keep 以上の自分の形を作る手 (反撃) は残す
-    int mcp, mcp_mul, mcp_tact, mcp_pv;   // 全部の深さの手の数の枝刈り (Rapfi 風): 3 + 深さ^1.3 手 (評価が良くなっていなければ半分) を超えたら読まない。倍率 %、戦術的な手・PV にも掛けるか
     int fut, fut_margin, fut_depth;      // futility: 評価 − margin × (深さ − 1 − 改善) ≥ beta なら評価を返す (PV・相手の活三があるときは除く)
     int razor, razor_margin, razor_depth; // razoring: 評価 + margin × 深さ < alpha なら静止探索の値を返す
     int ts_tree_root;   // >0: 根の手番側の前の反復の点がこれ以下に負けているときだけ本探索の中の ts を使う
@@ -600,7 +582,7 @@ static struct {
     int ns, ns_c3, ns_c4, ns_lk, ns_lmin, ns_r4, ns_r3, ns_rpv, ns_rimp, ns_rh, ns_ma, ns_mb, ns_mimp, ns_m4, ns_mpv, ns_fd, ns_fm, ns_vcf, ns_vcfd, ns_rcut, ns_rmax, ns_rfloor, ns_rca, ns_rneg, b4f3, b4f3_depth, b4f3_rad, ns_vgate, ns_qd, qs4, ns_ql, ns_qlfull, ns_mt, ns_mtk, ns_root;   // b4f3: 案 AF (相手の四三の点への受けに絞る)   // 新しい探索 (ns.inc)。ns = 1 で使う
     int vct_vsvcf;      // 1 = 相手に VCF (パスしたら) があってもルートで自分の VCT (df-pn・ts) を調べる。受けを兼ねた三・四で勝てる局面を拾う
 } sp = {
-    .ts_tree = 0, .ts_tree_tt = 1, .ts_tree_side = 0, .ts_tree_fail = 1, .ts_tree_pv = 0, .ts_tree_root = 0, .mcp = 0, .mcp_mul = 100, .mcp_tact = 0, .mcp_pv = 0, .fut = 0, .fut_margin = 250, .fut_depth = 99, .razor = 0, .razor_margin = 100, .razor_depth = 2, .ts_tree_depth = 3, .ts_tree_plies = 6, .ts_tree_eval = 300, .ts_pct = 20, .tpv = 0, .tpv_lazy = 1, .tp = 0, .tp_min_depth = 1, .tpo = 0, .tpo_depth = 3, .tpo_own = 1 << 20, .tpo_opp = 1 << 19, .dfver_ts = 0, .rz = 0, .rz_depth = 3, .rz_after = 2, .rz_len = 6, .rz_rad = 1, .rz_lines = 1, .rz_red = 2,
+    .ts_tree = 0, .ts_tree_tt = 1, .ts_tree_side = 0, .ts_tree_fail = 1, .ts_tree_pv = 0, .ts_tree_root = 0, .fut = 0, .fut_margin = 250, .fut_depth = 99, .razor = 0, .razor_margin = 100, .razor_depth = 2, .ts_tree_depth = 3, .ts_tree_plies = 6, .ts_tree_eval = 300, .ts_pct = 20, .tpv = 0, .tpv_lazy = 1, .tp = 0, .tp_min_depth = 1, .tpo = 0, .tpo_depth = 3, .tpo_own = 1 << 20, .tpo_opp = 1 << 19, .dfver_ts = 0, .rz = 0, .rz_depth = 3, .rz_after = 2, .rz_len = 6, .rz_rad = 1, .rz_lines = 1, .rz_red = 2,
     .tvct = 0, .tvct_depth = 2, .tvct_min = 2, .tvct_pv = 1, .tvct_mode = 0, .tvct_plies = 6,
     .ohist = 0, .okill = 0,
     .bdd = 0, .bdd_depth = 1, .bdd_after = 1, .bdd_r = 0, .bdd_maxd = 99,
@@ -610,7 +592,7 @@ static struct {
     .l3x = 0, .l3x_depth = 3, .l3x_min = 1, .l3x_top = 4, .l3x_ext = 1, .l3x_w = 1 << 20,
     .qfit = 0, .qfit_depth = 3, .qkeep = 0, .qkeep_min = 0, .qpot = 0, .qpot_depth = 3, .qpot_w = 1000, .qpot_tact = 99, .probcut = 0, .pc_depth = 5, .pc_margin = 300, .pc_red = 3, .pc_moves = 3, .def_scale = 52, .lmr_tact = 0, .ttfirst = 1, .tfut = 0, .tfut_margin = 600,
     .vz = 0, .vz_depth = 4, .vz_nodes = 2000, .vz_keep = P4_BLOCK3, .vz_pv = 1, .vz_root = 0, .vz_root_nodes = 20000, .vz_tact = 0,
-    .rs = 1, .rs_ql = 0, .rs_c5 = 0, .rs_lmr = 100, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 4096, .rs_mcp = 1, .rs_ma = 6, .rs_mb = 10, .rs_triv = 0, .rs_fut = 500, .rs_raz = 0, .rs_hist = 4096, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0, .rs_ext3 = 4, .rs_ext4 = 0, .rs_tact = 0, .rs_nm = 0, .rs_nmd = 3, .rs_fu = 0, .rs_rpol = 0, .rs_rcm = 4096, .rs_rhc = 0, .rs_rfu = 4096, .rs_rf3 = 0, .rs_rf4 = 0, .rs_hp = 0, .rs_hpd = 3, .rs_rshare = 0, .rs_rage = 0, .rs_rctx = 0, .rs_rfold = 0, .rs_tred = 0, .rs_tredm = 3, .rs_rcol = 0, .rs_rkill = 0, .rs_lz = 0, .rs_lzr = 2, .rs_lzq = 0, .rs_rvit = 0, .rs_e3s = -1, .rs_e3m = -1, .rs_only = 0, .rs_onlyt = 1000, .rs_hlmr = 0, .rs_hrcm = 0, .rs_warm = 0, .rs_qlp = 0, .rs_qlq = 4, .rs_seed = 0, .rs_seedd = 2, .rs_seedr = 0, .rs_seedm = 0, .rs_seedx = 0, .rs_seedt = 3, .rs_loc = 0, .rs_locd = 3, .rs_tdef = 5, .rs_vol = 0, .rs_volpv = 1, .rs_asym = 0, .rs_l2 = 0, .rs_l2d = 2, .rs_l2n = 300, .rs_l2c = 100, .rs_l2m = 3, .rs_l2x = 0, .rs_l2p = 2, .rs_razd = 0, .rs_se = 0, .rs_sete = 8, .rs_sem = 1, .rs_sed = 45, .rs_sedm = 25, .rs_sex = 4, .rs_sex2 = 8, .rs_semc = 1, .rs_seneg = 4, .rc = 0, .rc_ql = 0, .rc_lmr = 100, .rc_rt = 4, .rc_rd = 2, .rc_rh = 4096, .rc_ma = 6, .rc_mb = 10, .rc_fut = 500, .rc_raz = 10, .rc_razd = 11, .rc_se = 7, .rc_sem = 1, .rc_dx = 0, .rs_tz = 0, .rs_tzd = 2, .rs_tzn = 300, .rs_tzx = 4, .rs_tzr = 1, .rs_tzv = 0, .rs_tzvd = 6, .rs_tzvn = 2000, .ws_pct = 0, .ws_ver = 0, .ws_tact = 0, .ws_ext3 = 0, .ws_dmax = 60, .rs_tactd = 0, .rs_tactr = 0, .soft_early = 0, .early_ply = 30, .rs_fast = 1, .rs_kb = 4096, .rs_ovs = 16, .rs_ord = 0, .rs_ordd = 50, .rs_po = 0, .rs_pod = 3, .rs_f4d = 0, .rs_f4dd = 3, .rs_gap = 0, .rs_gapd = 3, .rs_tc = 0, .rs_tcm = -100000, .rs_lf = 0, .rs_lfa = 0, .rs_dd = 0, .rs_mcpf = 0, .rs_mcs = 100, .rs_mcpt = 0, .rs_mcdk = 0, .rs_mcpk = 0, .rs_qr = 0, .rs_qrt = 4, .rs_wm = 200, .rs_ws = 2, .rs_wd = 8, .rs_wk = 0, .rs_wr = 4, .rs_tq = 0, .rs_tqr = 4, .rs_sv = 0, .rs_sr = 2, .rs_su = 0, .rs_wl = 0, .rs_pp = 0, .rs_pm = 100, .rs_ht = 0, .rs_htx = 0, .rs_htl = 0, .rs_htt = 0, .rs_wq = 0, .rs_wx = 0, .rs_wy = 0, .rs_wym = 0, .rs_e4d = 0, .rs_py = 0, .rs_pyd = 6, .rs_pyp = 8, .rs_pym = 1, .rs_lmrd = 0, .rs_lmrdd = 6, .rs_ia = 0, .rs_xd = 3, .rs_xdm = 300, .rs_xsm = 50, .rs_ic = 0, .rs_icd = 6, .rs_pc = 0, .rs_pcd = 5, .rs_pcr = 3, .rs_pcn = 3, .rs_pcm = 0, .rs_lb = 0, .rs_lbm = 3, .rs_cc = 0, .rs_cct = 2, .rs_idd = 0, .rs_idr = 2, .rs_idm = 1, .rs_kc = 0, .rs_xe = 0, .rs_ts = 0, .rs_tsm = 3, .rs_nr = 0, .rs_nrr = 8, .rs_cv = 0, .rs_cvr = 4, .rs_cvd = 2, .rs_cvm = 1, .rs_aw = 0, .rs_awm = 2000, .rs_xa = 0, .rs_xu = 0, .rs_xdr = 0, .rs_mpv = 0, .rs_mpvw = 300, .rs_mpvm = 0, .rs_mr = 0, .rs_mrd = 2, .rs_mrn = 2, .rs_sd = 0, .rs_sdp = 99, .rs_sdx = 4, .rs_r4x = 0, .rs_r4xp = 0, .rs_e4p = 0, .rs_e4pm = 1, .rs_rxd = 0, .rs_xd2 = 0, .rs_hd = 0, .rs_hdu = 12, .rs_hdd = 8, .rs_hdm = 200, .rs_lvt = 0, .rs_lvk = 30, .rs_lvr = 0, .rs_p1 = 0, .rs_p1d = 1, .rs_dom = 0, .rs_domd = 1, .rs_domk = 1, .rs_domr = 4, .rs_le = 0, .rs_lem = 0, .rs_lp = 0, .rs_lpn = 4, .rs_fx = 0, .rs_fxd = 3, .rs_fxm = 0, .rs_pvx = 0, .rs_bk = 0, .rs_bkt = P4_FLEX3, .rs_bkn = 0, .rs_bkm = 1, .rs_b43 = 0, .rs_b43d = 1, .rs_dz = 0, .rs_dzl = 200, .rs_dzm = 3, .rs_rl = 0, .rs_rlm = 0, .rs_mcx = 0, .ws_me = 0, .rs_mep = 3, .rs_mepm = 0, .rs_mepc = 0, .rs_mepw = 5, .rs_mepk = 0, .rs_meps = 1, .rs_mepg = 0, .rs_dfr = 0, .rs_dft = 400, .rs_dfp = 3, .rs_dfm = 1, .rs_mepd = 0, .rs_tf = 8, .rs_mvt = 0, .rs_mva = 0, .rs_mvd = 0, .rs_trp = 0, .rs_sq = 0, .rs_sqk = 3, .rs_sqm = 3, .rs_ans = 0, .rs_anst = 2, .rs_dfx = 0, .rs_razm = 0, .rs_razq = -1, .rs_lnf = 0, .rs_lnfd = P4_FLEX2, .rs_xq = 0, .rs_xqw = 50, .rs_xqm = 0, .rs_etc = 0, .rs_etcd = 3, .rs_etcm = 0, .rs_svk = 0, .rs_sva = 4, .rs_svm = 3, .rs_svp = 4, .rs_tr = 0, .f3_opw = -1, .f3_opb = -1, .rs_rdef = 0, .rs_rdefp = 0, .rs_qn = 0, .rs_qnd = 4, .rs_qnm = 300, .rs_qnr = 12, .rs_qnx = 4, .rs_qna = 0,
+    .rs = 1, .rs_ql = 0, .rs_c5 = 0, .rs_lmr = 100, .rs_rpv = 100, .rs_rcut = 100, .rs_r4 = 8, .rs_r3 = 4, .rs_rh = 4096, .rs_mcp = 1, .rs_ma = 6, .rs_mb = 10, .rs_triv = 0, .rs_fut = 500, .rs_raz = 0, .rs_hist = 4096, .rs_iir = 0, .rs_aimp = 0, .rs_ttext = 0, .rs_root = 0, .rs_ext3 = 4, .rs_ext4 = 0, .rs_tact = 0, .rs_nm = 0, .rs_nmd = 3, .rs_fu = 0, .rs_rpol = 0, .rs_rcm = 4096, .rs_rhc = 0, .rs_rfu = 4096, .rs_rf3 = 0, .rs_rf4 = 0, .rs_hp = 0, .rs_hpd = 3, .rs_rshare = 0, .rs_rage = 0, .rs_rctx = 0, .rs_rfold = 0, .rs_tred = 0, .rs_tredm = 3, .rs_rcol = 0, .rs_rkill = 0, .rs_lz = 0, .rs_lzr = 2, .rs_lzq = 0, .rs_rvit = 0, .rs_e3s = -1, .rs_e3m = -1, .rs_only = 0, .rs_onlyt = 1000, .rs_hlmr = 0, .rs_hrcm = 0, .rs_warm = 0, .rs_qlp = 0, .rs_qlq = 4, .rs_seed = 0, .rs_seedd = 2, .rs_seedr = 0, .rs_seedm = 0, .rs_seedx = 0, .rs_seedt = 3, .rs_loc = 0, .rs_locd = 3, .rs_tdef = 5, .rs_vol = 0, .rs_volpv = 1, .rs_asym = 0, .rs_l2 = 0, .rs_l2d = 2, .rs_l2n = 300, .rs_l2c = 100, .rs_l2m = 3, .rs_l2x = 0, .rs_l2p = 2, .rs_razd = 0, .rc = 0, .rc_ql = 0, .rc_lmr = 100, .rc_rt = 4, .rc_rd = 2, .rc_rh = 4096, .rc_ma = 6, .rc_mb = 10, .rc_fut = 500, .rc_raz = 10, .rc_razd = 11, .rc_se = 7, .rc_sem = 1, .rc_dx = 0, .rs_tz = 0, .rs_tzd = 2, .rs_tzn = 300, .rs_tzx = 4, .rs_tzr = 1, .rs_tzv = 0, .rs_tzvd = 6, .rs_tzvn = 2000, .ws_pct = 0, .ws_ver = 0, .ws_tact = 0, .ws_ext3 = 0, .ws_dmax = 60, .rs_tactd = 0, .rs_tactr = 0, .soft_early = 0, .early_ply = 30, .rs_fast = 1, .rs_kb = 4096, .rs_ovs = 16, .rs_ord = 0, .rs_ordd = 50, .rs_po = 0, .rs_pod = 3, .rs_f4d = 0, .rs_f4dd = 3, .rs_gap = 0, .rs_gapd = 3, .rs_tc = 0, .rs_tcm = -100000, .rs_lf = 0, .rs_lfa = 0, .rs_dd = 0, .rs_mcpf = 0, .rs_mcs = 100, .rs_mcpt = 0, .rs_mcdk = 0, .rs_mcpk = 0, .rs_qr = 0, .rs_qrt = 4, .rs_wm = 200, .rs_ws = 2, .rs_wd = 8, .rs_wk = 0, .rs_wr = 4, .rs_tq = 0, .rs_tqr = 4, .rs_sv = 0, .rs_sr = 2, .rs_su = 0, .rs_wl = 0, .rs_pp = 0, .rs_pm = 100, .rs_ht = 0, .rs_htx = 0, .rs_htl = 0, .rs_htt = 0, .rs_wq = 0, .rs_wx = 0, .rs_wy = 0, .rs_wym = 0, .rs_e4d = 0, .rs_py = 0, .rs_pyd = 6, .rs_pyp = 8, .rs_pym = 1, .rs_lmrd = 0, .rs_lmrdd = 6, .rs_ia = 0, .rs_xd = 3, .rs_xdm = 300, .rs_xsm = 50, .rs_ic = 0, .rs_icd = 6, .rs_pc = 0, .rs_pcd = 5, .rs_pcr = 3, .rs_pcn = 3, .rs_pcm = 0, .rs_lb = 0, .rs_lbm = 3, .rs_cc = 0, .rs_cct = 2, .rs_idd = 0, .rs_idr = 2, .rs_idm = 1, .rs_kc = 0, .rs_xe = 0, .rs_ts = 0, .rs_tsm = 3, .rs_nr = 0, .rs_nrr = 8, .rs_cv = 0, .rs_cvr = 4, .rs_cvd = 2, .rs_cvm = 1, .rs_aw = 0, .rs_awm = 2000, .rs_xa = 0, .rs_xu = 0, .rs_xdr = 0, .rs_mpv = 0, .rs_mpvw = 300, .rs_mpvm = 0, .rs_mr = 0, .rs_mrd = 2, .rs_mrn = 2, .rs_sd = 0, .rs_sdp = 99, .rs_sdx = 4, .rs_r4x = 0, .rs_r4xp = 0, .rs_e4p = 0, .rs_e4pm = 1, .rs_rxd = 0, .rs_xd2 = 0, .rs_hd = 0, .rs_hdu = 12, .rs_hdd = 8, .rs_hdm = 200, .rs_lvt = 0, .rs_lvk = 30, .rs_lvr = 0, .rs_p1 = 0, .rs_p1d = 1, .rs_dom = 0, .rs_domd = 1, .rs_domk = 1, .rs_domr = 4, .rs_le = 0, .rs_lem = 0, .rs_lp = 0, .rs_lpn = 4, .rs_fx = 0, .rs_fxd = 3, .rs_fxm = 0, .rs_pvx = 0, .rs_bk = 0, .rs_bkt = P4_FLEX3, .rs_bkn = 0, .rs_bkm = 1, .rs_b43 = 0, .rs_b43d = 1, .rs_dz = 0, .rs_dzl = 200, .rs_dzm = 3, .rs_mcx = 0, .ws_me = 0, .rs_mep = 3, .rs_mepm = 0, .rs_mepc = 0, .rs_mepw = 5, .rs_mepk = 0, .rs_meps = 1, .rs_mepg = 0, .rs_dfr = 0, .rs_dft = 400, .rs_dfp = 3, .rs_dfm = 1, .rs_mepd = 0, .rs_tf = 8, .rs_mvt = 0, .rs_mva = 0, .rs_mvd = 0, .rs_trp = 0, .rs_sq = 0, .rs_sqk = 3, .rs_sqm = 3, .rs_ans = 0, .rs_anst = 2, .rs_dfx = 0, .rs_razm = 0, .rs_razq = -1, .rs_lnf = 0, .rs_lnfd = P4_FLEX2, .rs_xq = 0, .rs_xqw = 50, .rs_xqm = 0, .rs_etc = 0, .rs_etcd = 3, .rs_etcm = 0, .rs_svk = 0, .rs_sva = 4, .rs_svm = 3, .rs_svp = 4, .rs_tr = 0, .f3_opw = -1, .f3_opb = -1, .rs_rdef = 0, .rs_rdefp = 0, .rs_qn = 0, .rs_qnd = 4, .rs_qnm = 300, .rs_qnr = 12, .rs_qnx = 4, .rs_qna = 0,
     .smp_pick = 1, .smp_solver = 0, .solver_own = 40, .solver_ms = 20, .trap = 0, .trap_k = 3, .trap_n = 8, .trap_margin = 60, .trap_min = 15, .trap_ms = 4, .asym_own = 100, .asym_opp = 100, .asym_lmr = 0, .smp_tt = 1, .smp_skip = 1, .dfdef_pct = 0, .dfver_pct = 0, .lts = 0, .long_ms = 2000, .duel = 0, .duel_k = 1, .duel_min = 15, .duel_margin = 0, .duel_pred = 30, .duel_h = 0, .rb = 0, .rb_s = 30, .rb_m = 300, .rb_min = 20, .rb_c = 0, .vct_vsvcf = 0, .dgate = 0, .dgate_soft = 30, .dgate_own = 0, .dgate_depth = 5, .lts_margin = 3, .lts_own_pct = 50,
     .ns = 0, .ns_c3 = 4, .ns_c4 = 4, .ns_lk = 120, .ns_lmin = 2, .ns_r4 = 4, .ns_r3 = 4, .ns_rpv = 4, .ns_rimp = 2, .ns_rh = 0,
     .ns_ma = 4, .ns_mb = 10, .ns_mimp = 50, .ns_m4 = 0, .ns_mpv = 0, .ns_fd = 0, .ns_fm = 200, .ns_vcf = 0, .ns_vcfd = 12, .ns_rcut = 0, .ns_rmax = 0, .ns_rfloor = 0, .ns_rca = 0, .ns_rneg = 0, .b4f3 = 0, .b4f3_depth = 1, .b4f3_rad = 5, .ns_vgate = 0, .ns_qd = 0, .qs4 = 0, .ns_ql = 0, .ns_qlfull = 1, .ns_mt = 0, .ns_mtk = 100, .ns_root = 0,
@@ -637,19 +619,6 @@ static double ln_(double x) {
     double t = (x - 1) / (x + 1), t2 = t * t, s = 0, p = t;
     for (int i = 1; i < 30; i += 2) { s += p / i; p *= t2; }
     return k * 0.6931471805599453 + 2 * s;
-}
-// 手の数の枝刈りの表 [深さ] = (3 + 深さ^1.3) × mcp_mul / 100 (深さ^1.3 = exp(1.3 ln d))
-static int mcp_table[64];
-static double exp_(double x) {
-    int k = 0;
-    while (x > 0.5) { x /= 2; k++; }
-    double s = 1, t = 1;
-    for (int i = 1; i < 20; i++) { t *= x / i; s += t; }
-    while (k-- > 0) s *= s;
-    return s;
-}
-static void mcp_init(void) {
-    for (int d = 0; d < 64; d++) mcp_table[d] = (int)((3 + (d ? exp_(1.3 * ln_(d)) : 0)) * sp.mcp_mul / 100);
 }
 static int lmr_table_ok;
 static void lmr_init(void) {
@@ -752,18 +721,8 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "rs_l2x")) sp.rs_l2x = (int)v;
     else if (!strcmp(name, "rs_l2p")) sp.rs_l2p = (int)v;
     else if (!strcmp(name, "rs_razd")) sp.rs_razd = (int)v;
-    else if (!strcmp(name, "rs_se")) sp.rs_se = (int)v;
-    else if (!strcmp(name, "rs_sete")) sp.rs_sete = (int)v;
-    else if (!strcmp(name, "rs_sem")) sp.rs_sem = (int)v;
-    else if (!strcmp(name, "rs_sed")) sp.rs_sed = (int)v;
-    else if (!strcmp(name, "rs_sedm")) sp.rs_sedm = (int)v;
-    else if (!strcmp(name, "rs_sex")) sp.rs_sex = (int)v;
-    else if (!strcmp(name, "rs_sex2")) sp.rs_sex2 = (int)v;
-    else if (!strcmp(name, "rs_semc")) sp.rs_semc = (int)v;
-    else if (!strcmp(name, "rs_seneg")) sp.rs_seneg = (int)v;
     else if (!strcmp(name, "rs_kb")) sp.rs_kb = (int)v;
     else if (!strcmp(name, "rs_ovs")) sp.rs_ovs = (int)v;
-    else if (!strcmp(name, "ev_bl")) g_evbl = (int)v;
     else if (!strcmp(name, "ev_f33")) g_eval_f33 = (int)v;
     else if (!strcmp(name, "rs_mcn")) sp.rs_mcn = (int)v;
     else if (!strcmp(name, "rs_mci")) sp.rs_mci = (int)v;
@@ -893,8 +852,6 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "rs_dz")) sp.rs_dz = (int)v;
     else if (!strcmp(name, "rs_dzl")) sp.rs_dzl = (int)v;
     else if (!strcmp(name, "rs_dzm")) sp.rs_dzm = (int)v;
-    else if (!strcmp(name, "rs_rl")) sp.rs_rl = (int)v;
-    else if (!strcmp(name, "rs_rlm")) sp.rs_rlm = (int)v;
     else if (!strcmp(name, "rs_mcx")) sp.rs_mcx = (int)v;
     else if (!strcmp(name, "rs_mep")) sp.rs_mep = (int)v;
     else if (!strcmp(name, "rs_mepm")) sp.rs_mepm = (int)v;
@@ -1075,10 +1032,6 @@ int search_set_param(const char *name, long v) {
     else if (!strcmp(name, "ts_tree_fail")) sp.ts_tree_fail = (int)v;
     else if (!strcmp(name, "ts_tree_pv")) sp.ts_tree_pv = (int)v;
     else if (!strcmp(name, "ts_tree_root")) sp.ts_tree_root = (int)v;
-    else if (!strcmp(name, "mcp")) sp.mcp = (int)v, mcp_init();
-    else if (!strcmp(name, "mcp_mul")) sp.mcp_mul = (int)v, mcp_init();
-    else if (!strcmp(name, "mcp_tact")) sp.mcp_tact = (int)v;
-    else if (!strcmp(name, "mcp_pv")) sp.mcp_pv = (int)v;
     else if (!strcmp(name, "fut")) sp.fut = (int)v;
     else if (!strcmp(name, "fut_margin")) sp.fut_margin = (int)v;
     else if (!strcmp(name, "fut_depth")) sp.fut_depth = (int)v;
@@ -1821,9 +1774,9 @@ static int pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv) {
         }
     }
 
-    // 静的評価による打ち切り (Rapfi 風、既定は無効): futility と razoring。手の数の枝刈りの「評価が良くなっているか」もここで決める
+    // 静的評価による打ち切り (Rapfi 風、既定は無効): futility と razoring
     int improving = 1;
-    if (!qmode && (sp.mcp || sp.fut || sp.razor)) {
+    if (!qmode && (sp.fut || sp.razor)) {
         int sev = evaluate(b);
         if (ply < MAX_PLY) c->seval[ply] = sev;
         improving = ply < 2 || sev > c->seval[ply - 2];
@@ -1982,7 +1935,7 @@ static int pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv) {
         }
     }
     int n, i0 = 0, ttstage = 0, gmode = qmode && !op_threat, drop4 = c->drop4;
-    if (sp.ttfirst && ttmove >= 0 && !tzon && !vzon && !sp.tpo && !sp.mcp && !(op_threat && sp.def_line) &&
+    if (sp.ttfirst && ttmove >= 0 && !tzon && !vzon && !sp.tpo && !(op_threat && sp.def_line) &&
         gen_ok(c, ttmove, me, op, op_threat, gmode)) {
         // 段階的な手の生成: 置換表の手だけを先に読み、切れなければ残りを生成する
         ttstage = 1;
@@ -2033,10 +1986,6 @@ moves_loop:
         pick_move(list, i, n);
         int q = list[i].pos, tactical = list[i].tactical || op_threat || tzon || (vzon && sp.vz_tact);
         if (q == excl) continue;
-        // 全部の深さの手の数の枝刈り (Rapfi 風、既定は無効)。i + 1 = 何手目か (枝刈りした手も数える)
-        if (sp.mcp && !qmode && searched > 0 && best > -SCORE_WIN_MIN && (sp.mcp_tact || !tactical) && (sp.mcp_pv || !is_pv) &&
-            (i + 1) * (2 - improving) >= mcp_table[depth < 63 ? depth : 63])
-            continue;
         if (searched > 0 && !is_pv && !tactical && best > -SCORE_WIN_MIN) {
             if (depth >= 1 && depth <= 4 && searched * 10000 >= LMP_COUNT[depth] * (ply & 1 ? sp.asym_opp : sp.asym_own) * sp.lmp_mul) {
                 // ここから先の静かな手はすべて読まない (searched と best は減らない) ので、残りを戦術的な手だけに詰める
@@ -3134,10 +3083,10 @@ static int ws_win(Ctx *c, Board *b, double ms, long nodes, int *move) {
     *move = -1;
     if (ms < 1 && !nodes) return 0;
     ws_stat[0]++;
-    int st = sp.rs_tact, se3 = sp.rs_ext3, smf = sp.rs_mcpf, smx = sp.rs_mcx, srl = sp.rs_rl;
+    int st = sp.rs_tact, se3 = sp.rs_ext3, smf = sp.rs_mcpf, smx = sp.rs_mcx;
     sp.rs_tact = sp.ws_tact, sp.rs_ext3 = sp.ws_ext3;
-    // 案 MF (16.109): 勝ちを読む探索を、長い詰みに強い ME の形 (HA の手数で四も刈る、ビット 2 で Rapfi 型の削りも) にする
-    if (sp.ws_me) sp.rs_mcpf = 1, sp.rs_mcx = 1, sp.rs_rl = (sp.ws_me & 2) ? 1 : sp.rs_rl;
+    // 案 MF (16.109): 勝ちを読む探索を、長い詰みに強い ME の形 (HA の手数で四も刈る) にする
+    if (sp.ws_me) sp.rs_mcpf = 1, sp.rs_mcx = 1;
     int hard0 = c->hard_ms, rd0 = c->root_depth;
     long mx0 = c->max_nodes, n0 = c->nodes;
     if (ms >= 1) c->hard_ms = (int)(now_ms() - c->t0 + ms);
@@ -3182,7 +3131,7 @@ static int ws_win(Ctx *c, Board *b, double ms, long nodes, int *move) {
     ws_stat[5] += c->nodes - n0;
     if (getenv("G2_WSDBG")) fprintf(stderr, "ws depth %d nodes %ld win %d max %ld\n", c->root_depth, c->nodes - n0, win, c->max_nodes);
     if (win) ws_stat[1]++;
-    sp.rs_tact = st, sp.rs_ext3 = se3, sp.rs_mcpf = smf, sp.rs_mcx = smx, sp.rs_rl = srl;
+    sp.rs_tact = st, sp.rs_ext3 = se3, sp.rs_mcpf = smf, sp.rs_mcx = smx;
     c->hard_ms = hard0, c->root_depth = rd0, c->max_nodes = mx0, c->stop = 0;
     return win;
 }
