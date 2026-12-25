@@ -1125,6 +1125,9 @@ static int rs_pvs(Ctx *c, int alpha, int beta, int depth, int ply, int is_pv, in
             if (mk) { m += mk * opot / 10; if (m > mcp_lim + 1) m = mcp_lim + 1; }
             mcp_lim = m - 1 < 1 ? 1 : m - 1;
         }
+        // 案 OW (15.89): 細い節点の手数の上限を、上限のない木で測った「何番目の手が切るか」から決めた定数にする。
+        // 良くなっていない節点は rs_mcn 手、良くなっている節点はそれに rs_mci 手足す (深さは使わない。後ろの手の効率は深さで上がらない)
+        if (nar && sp.rs_mcn) mcp_lim = sp.rs_mcn + (improving ? sp.rs_mci : 0);
         // 案 HM (16.56): 幅の記憶。前の反復でこの局面が all 節点だったとき、alpha より rs_wm 点以内まで届いた手 (惜しかった手) が
         // 何手目までだったかを置換表に覚えておき、深く読み直すときは「その手数 + rs_ws 手」で打ち切る (四は残す)。
         // 幅を深さの式で一律に決める (Rapfi・HA) のではなく、浅い読みが見せた「争いのある手の数」で節点ごとに決める
