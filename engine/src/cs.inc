@@ -4,7 +4,7 @@
 // 節の番号 (§3.4 など) は CORE_SPEC.md の節。仕様があいまいな所の決め方は CORE_SPEC.md §11 に書いた。
 //
 // 使う G2 の部品: 盤 (board_move/board_undo/board_pass、pat/pat4/p4cnt/vsum/sums_before、board_is_forbidden、hash)、
-// 時間とノードの止め (check_time と Ctx の nodes/stop/max_nodes/hard_ms)、has_flex4 / find_unique_cell / legal。
+// 時間とノードの止め (check_time と Ctx の nodes/stop/max_nodes/hard_ms)、find_on_lines / find_unique_cell / legal。
 // 評価・置換表・履歴・手の生成と並べ方・反復深化はすべて cs のもの。1 スレッドだけ。
 
 // ---------------------------------------------------------------- 調整値 (§9、§10)
@@ -140,6 +140,7 @@ static int cs_set_param(const char *name, long v) {
 #define CS_PASS (-2)                    // 積み重ねの currentMove: パス (-1 = 手なし・根の前)
 #define CS_DEPTH_EVAL (-20)             // 置換表の「静的評価だけ」の深さの印 (§3.3、§7.1)
 #define CS_MAXMV 512
+#define CS_P4_FBD (-1)                  // 等級 P4' の「禁じ手の形」(§0): どの比較でも NONE より下、NONE とは等しくない
 enum { CS_B_NONE = 0, CS_B_UPPER = 1, CS_B_LOWER = 2, CS_B_EXACT = 3 };
 
 static inline int cs_mate_in(int n) { return SCORE_WIN - n; }
@@ -152,6 +153,7 @@ static double cs_L[1024];        // L(i) = lmr·ln(i)
 static double cs_lnc[2048];      // ln(1 + i) (complexity)
 static int cs_mc[1024];          // MC(i)
 static uint8_t cs_fshape[PIDX_COUNT];   // 黒の線の形が禁じ手の形 (三 2 本以上・四 2 本以上・長連の線。五があれば 0)
+static int8_t cs_p4b[PIDX_COUNT];        // 黒の形の等級 P4' (§0): 禁じ手の形なら CS_P4_FBD、それ以外は pat4
 static int cs_fshape_rule = -1;
 static int cs_renju;             // 黒に禁じ手がある
 
@@ -169,6 +171,7 @@ static void cs_init_tables(const Board *b) {
                 if (p[d] == P_D4) f4 += 2;
             }
             cs_fshape[i] = !five && ((b->rule.forbid_overline && ol) || (b->rule.forbid_44 && f4 >= 2) || (b->rule.forbid_33 && f3 >= 2));
+            cs_p4b[i] = cs_fshape[i] ? CS_P4_FBD : (int8_t)g_p4_table[i];
         }
         cs_fshape_rule = rk;
     }
@@ -272,7 +275,7 @@ static void cs_tt_store(uint64_t key, int value, int eval, int pv, int bound, in
 
 typedef struct {
     int move;           // currentMove (-1 = なし、CS_PASS = パス)
-    uint8_t p4[3];      // moveP4[黒]、moveP4[白]
+    int8_t p4[3];       // moveP4[黒]、moveP4[白] (等級 P4')
     int moveCount;
     int staticEval;
     int killer[2];
@@ -283,7 +286,8 @@ typedef struct {
 } CsStack;
 
 typedef struct {
-    int pos, score, prev;
+    int pos, score;
+    int pass;           // 値を書いた根の読みの番号 (途中で止まった反復用)
     int last;           // その手の読みが返した値 (窓の外の境界も、「根の手は 1 つ」用)
     int pv[64], pvlen;
 } CsRootMove;
@@ -294,10 +298,11 @@ static struct {
     CsStack stack[CS_MAXPLY + 12];
     int16_t hatk[3][NCELL], hq[3][NCELL];
     int16_t cm_move[3][NCELL];
-    uint8_t cm_p4[3][NCELL];
+    int8_t cm_p4[3][NCELL];
     int pv[CS_MAXPLY + 2][CS_MAXPLY + 2], pvlen[CS_MAXPLY + 2];
     // 候補の範囲 (§4.1): 各石の周り 7x7 + 直線 4 マスに入る石の数 (差分で持つ)
     uint16_t cnt[NCELL];
+    int16_t fb[MAX_MOVES + 16][P4_COUNT];   // [石の数] 禁じ手の形の黒の空点を pat4 の等級ごとに数えた数 (P4' の数 = p4cnt − これ)
     int nonedge;            // 端から 3 マス以上離れた石の数
     uint32_t mark[NCELL], markgen;
     // 根
@@ -306,6 +311,7 @@ static struct {
     int rootidx[NCELL];     // -1 = 根の候補でない
     uint8_t tried[NCELL];   // 根で読んだ手
     int rootAlpha, rootDelta;
+    int rootPass;           // 根の読みの番号 (窓の読み直しごとに 1 進む)
     int rootBest;           // 前の反復の最善手 (-1 = まだ)
     int rootEval;
     uint64_t excl_rand[NCELL];
@@ -352,8 +358,30 @@ static inline void cs_cnt_add(int p, int delta) {
     for (int i = 0; i < 56; i++) cs.cnt[p + cs_off56[i]] += (uint16_t)delta;
 }
 
+// 着手の後に、禁じ手の形の黒の空点の数を差分で直す (変わった空点は盤の取り消しの記録にある。石のあるマスの pidx は置く前のまま)
+static inline void cs_fb_update(const Board *b) {
+    if (!cs_renju) return;
+    int n = b->nmoves;
+    int16_t *f = cs.fb[n];
+    memcpy(f, cs.fb[n - 1], sizeof cs.fb[0]);
+    int i0 = b->pidx[BLACK][b->moves[n - 1]];
+    if (cs_fshape[i0]) f[g_p4_table[i0]]--;
+    for (int i = b->undo_mark[n - 1]; i < b->nundo; i++) {
+        int o = b->undo[i].ib, w = b->pidx[BLACK][b->undo[i].qd >> 2];
+        if (o == w) continue;
+        if (cs_fshape[o]) f[g_p4_table[o]]--;
+        if (cs_fshape[w]) f[g_p4_table[w]]++;
+    }
+}
+// 調べるために仮に置く (候補の数は直さない)。board_undo で戻す
+static inline void cs_put(Board *b, int m, int color) {
+    board_move_color(b, m, color);
+    cs_fb_update(b);
+}
+
 static inline void cs_do_move(Board *b, int m) {
     board_move(b, m);
+    cs_fb_update(b);
     cs_cnt_add(m, +1);
     cs.nonedge += cs_edge_far(b, m);
 }
@@ -370,6 +398,14 @@ static void cs_cnt_rebuild(const Board *b) {
     cs.nonedge = 0;
     for (int p = 0; p < NCELL; p++)
         if (b->cell[p] == BLACK || b->cell[p] == WHITE) cs_cnt_add(p, +1), cs.nonedge += cs_edge_far(b, p);
+    memset(cs.fb, 0, sizeof cs.fb);
+    if (cs_renju && b->nmoves > 0) {
+        // 局面の写しを初手から並べ直して、手数ごとの数を作る
+        static Board t;
+        t = *b;
+        while (t.nmoves > 0) board_undo(&t);
+        for (int i = 0; i < b->nmoves; i++) cs_put(&t, b->moves[i], b->cell[b->moves[i]]);
+    }
 }
 
 // 候補の空点を番地の昇順に out へ (§4.1)
@@ -412,6 +448,20 @@ static inline int cs_forbidden(Board *b, int x) {   // 黒が x に打つと本�
 static inline int cs_fbd(Board *b, int x) {         // 偽の禁じ手 (§0)
     return cs_renju && cs_fshape[b->pidx[BLACK][x]] && !board_is_forbidden(b, x);
 }
+static inline int cs_p4(const Board *b, int c, int x) {   // 形の等級 P4' (§0)
+    return c == BLACK ? cs_p4b[b->pidx[BLACK][x]] : b->pat4[WHITE][x];
+}
+static inline int cs_n(const Board *b, int c, int k) {    // 等級 P4' が k の空点の数
+    return b->p4cnt[c][k] - (c == BLACK ? cs.fb[b->nmoves][k] : 0);
+}
+static inline int cs_n4(const Board *b, int c) { return cs_n(b, c, P4_BLOCK4) + cs_n(b, c, P4_BLOCK4_PLUS) + cs_n(b, c, P4_BLOCK4_FLEX3); }
+// 四の手: 等級が B4 以上、または黒の禁じ手の形でどれかの線が四 (受けの段の生成だけで使う)
+static inline int cs_fourish(const Board *b, int c, int x) {
+    int k = cs_p4(b, c, x);
+    if (k != CS_P4_FBD) return k >= P4_BLOCK4;
+    const uint8_t *p = b->pat[c][x];
+    return p[0] >= P_B4 || p[1] >= P_B4 || p[2] >= P_B4 || p[3] >= P_B4;
+}
 static inline int cs_restricted(int color) { return cs_renju && color == BLACK; }
 
 // 葉の評価 (§1)
@@ -438,15 +488,14 @@ static inline int cs_dist(int a, int b) {
 
 // 相手 O の本当の四三の点 (§4.2)。なければ -1
 static int cs_real43(Board *b, int O) {
-    if (!b->p4cnt[O][P4_BLOCK4_FLEX3]) return -1;
+    if (!cs_n(b, O, P4_BLOCK4_FLEX3)) return -1;
     int cand[CS_MAXMV], n = cs_candidates(b, cand);
     for (int i = 0; i < n; i++) {
         int t = cand[i];
-        if (b->pat4[O][t] != P4_BLOCK4_FLEX3) continue;
+        if (cs_p4(b, O, t) != P4_BLOCK4_FLEX3) continue;
         if (!cs_restricted(O)) return t;
-        if (board_is_forbidden(b, t)) continue;
-        board_move_color(b, t, O);
-        int ok = legal_flex4(b, O) >= 0;
+        cs_put(b, t, O);
+        int ok = cs_n(b, O, P4_FLEX4) > 0;
         board_undo(b);
         if (ok) return t;
     }
@@ -460,37 +509,25 @@ static int cs_quick(Board *b, int ply, int beta) {
     if (b->p4cnt[S][P4_FIVE]) return cs_mate_in(ply + 1);
     if (b->p4cnt[O][P4_FIVE] == 1) return 0;
     if (b->p4cnt[O][P4_FIVE] >= 2) return cs_mated_in(ply + 2);
-    if (has_flex4(b, S)) return cs_mate_in(ply + 3);
+    if (cs_n(b, S, P4_FLEX4)) return cs_mate_in(ply + 3);
     if (cs_mate_in(ply + 5) < beta) return 0;
-    const int16_t *co = b->p4cnt[O];
-    int ofours = co[P4_BLOCK4] + co[P4_BLOCK4_PLUS] + co[P4_BLOCK4_FLEX3];
-    if (b->p4cnt[S][P4_BLOCK4_FLEX3]) {
-        int cand[CS_MAXMV], n = -1;
-        if (S == WHITE || ofours == 0) {
-            if (!cs_restricted(S)) return cs_mate_in(ply + 5);
-            // 連珠の黒: G2 の BLOCK4_FLEX3 は四三三 (禁じ手) も含むので、禁じ手でない四三の点があるときだけ
-            n = cs_candidates(b, cand);
-            for (int i = 0; i < n; i++)
-                if (b->pat4[S][cand[i]] == P4_BLOCK4_FLEX3 && !board_is_forbidden(b, cand[i])) return cs_mate_in(ply + 5);
-        }
-        if (n < 0) n = cs_candidates(b, cand);
-        for (int i = 0; i < n && S != WHITE; i++) {
+    int ofours = cs_n4(b, O);
+    if (cs_n(b, S, P4_BLOCK4_FLEX3)) {
+        // 連珠: 白は相手に四の手がなければ勝ち、黒はいつも仮に打って確かめる。禁じ手のないルールは §8.1 のとおり
+        if (cs_renju ? S == WHITE && ofours == 0 : S == WHITE || ofours == 0) return cs_mate_in(ply + 5);
+        int cand[CS_MAXMV], n = cs_candidates(b, cand);
+        for (int i = 0; i < n; i++) {
             int t = cand[i];
-            if (b->pat4[S][t] != P4_BLOCK4_FLEX3) continue;
-            if (cs_restricted(S) && board_is_forbidden(b, t)) continue;
-            board_move_color(b, t, S);
-            int q = find_on_lines(b, t, S, P4_FIVE, 0), ok = 0;
-            if (q >= 0 && b->pat4[O][q] < P4_BLOCK4 && !(O == BLACK && cs_fbd(b, q))) ok = has_flex4(b, S);
+            if (cs_p4(b, S, t) != P4_BLOCK4_FLEX3) continue;
+            cs_put(b, t, S);
+            int q = find_on_lines(b, t, S, P4_FIVE, 0);
+            int ok = q >= 0 && cs_n(b, S, P4_FLEX4) > 0 && cs_p4(b, O, q) < P4_BLOCK4 && !(O == BLACK && cs_fbd(b, q));
             board_undo(b);
             if (ok) return cs_mate_in(ply + 5);
         }
     }
-    if (b->p4cnt[S][P4_FLEX3_2X] && ofours == 0 && !has_flex4(b, O)) {
-        if (!cs_restricted(S)) return cs_mate_in(ply + 5);
-        int cand[CS_MAXMV], n = cs_candidates(b, cand);
-        for (int i = 0; i < n; i++)
-            if (b->pat4[S][cand[i]] == P4_FLEX3_2X && !board_is_forbidden(b, cand[i])) return cs_mate_in(ply + 5);
-    }
+    // 三三: 黒に禁じ手のあるルールの黒では勝ちにならない
+    if (!cs_restricted(S) && cs_n(b, S, P4_FLEX3_2X) && ofours == 0 && !cs_n(b, O, P4_FLEX4)) return cs_mate_in(ply + 5);
     return 0;
 }
 
@@ -502,54 +539,94 @@ static inline void cs_add(int *out, int *n, int q) {
     out[(*n)++] = q;
 }
 
-// 達四の受け。last = 相手の直前の手 (-1 = なし)
-static int cs_def_f4(Board *b, int S, int O, int last, int *out) {
-    int n = 0;
-    cs.markgen++;
-    if (last >= 0 && b->cell[last] == O) {
-        int live[4], nlive = 0;
-        for (int d = 0; d < 4; d++) {
-            int off = DIR_OFFSET[d], f = 0;
-            for (int k = -4; k <= 4 && !f; k++)
-                if (k && b->cell[last + k * off] == EMPTY && b->pat[O][last + k * off][d] == P_F4) f = 1;
-            if (f) live[nlive++] = d;
+// 達四の点を生んだ手 A: O の達四の点の数が 0 から正になった最後の手 (どちらの色の手でも)。なければ -1
+static int cs_f4_origin(const Board *b, int O) {
+    for (int i = b->nmoves; i > 0; i--) {
+        int n = b->sums_before[i - 1].p4cnt[O][P4_FLEX4] - (O == BLACK ? cs.fb[i - 1][P4_FLEX4] : 0);
+        if (n == 0) return b->moves[i - 1];
+    }
+    return -1;
+}
+
+// p から off の向きに、色 c の続いた石を越えた最初の空点 (4 マスまで)。なければ -1
+static inline int cs_beyond(const Board *b, int p, int off, int c) {
+    for (int k = 1; k <= 4; k++) {
+        int q = p + k * off;
+        if (b->cell[q] == EMPTY) return q;
+        if (b->cell[q] != c) return -1;
+    }
+    return -1;
+}
+
+// 線 d の上の達四の点 f への受け: f と両隣の空点。隣も同じ線の達四の点なら f とその隣だけ
+static void cs_def_line(Board *b, int O, int f, int d, int *out, int *n) {
+    int off = DIR_OFFSET[d], e[2] = {cs_beyond(b, f, -off, O), cs_beyond(b, f, off, O)};
+    cs_add(out, n, f);
+    for (int i = 0; i < 2; i++)
+        if (e[i] >= 0 && b->pat[O][e[i]][d] == P_F4 && !(cs_restricted(O) && cs_forbidden(b, e[i]))) {
+            cs_add(out, n, e[i]);
+            return;
         }
-        if (nlive >= 2) return 0;
-        if (nlive == 1) {
-            int d = live[0], off = DIR_OFFSET[d];
-            for (int k = -5; k <= 5; k++) {
-                int q = last + k * off;
-                if (k && b->cell[q] == EMPTY && b->pat[O][q][d] >= P_B4) cs_add(out, &n, q);
+    for (int i = 0; i < 2; i++)
+        if (e[i] >= 0) cs_add(out, n, e[i]);
+}
+
+// 達四の受けの点 (自分の四の手を除く前)
+static int cs_def_f4_raw(Board *b, int O, int *out) {
+    int n = 0, A = cs_f4_origin(b, O), three = 0;
+    if (A >= 0) {
+        const uint8_t *pa = b->pat[O][A];   // 石のあるマスの形は置く前のまま = A が空のときの形
+        int nline = 0, lf = -1, ld = 0;
+        for (int d = 0; d < 4; d++) {
+            if (pa[d] != P_F3) continue;
+            three = 1;
+            for (int sg = -1; sg <= 1; sg += 2) {
+                int f = cs_beyond(b, A, sg * DIR_OFFSET[d], O);
+                if (f >= 0 && b->pat[O][f][d] == P_F4 && cs_p4(b, O, f) == P4_FLEX4) { nline++, lf = f, ld = d; break; }
             }
-        } else {
-            // 止め三 2 つから: 達四の点とその周りの四にする点
-            for (int d = 0; d < 4; d++) {
-                int off = DIR_OFFSET[d];
-                for (int k = -5; k <= 5; k++) {
-                    int f = last + k * off;
-                    if (!k || b->cell[f] != EMPTY || b->pat4[O][f] != P4_FLEX4) continue;
-                    if (cs_restricted(O) && board_is_forbidden(b, f)) continue;
-                    cs_add(out, &n, f);
-                    for (int d2 = 0; d2 < 4; d2++) {
-                        int o2 = DIR_OFFSET[d2];
-                        for (int j = -4; j <= 4; j++) {
-                            int r = f + j * o2;
-                            if (j && b->cell[r] == EMPTY && b->pat[O][r][d2] >= P_B4) cs_add(out, &n, r);
-                        }
+        }
+        if (nline >= 2) return 0;
+        if (nline == 1) { cs_def_line(b, O, lf, ld, out, &n); return n; }
+        for (int d = 0; d < 4 && !three; d++) {
+            if (pa[d] != P_B3) continue;
+            for (int sg = -1; sg <= 1; sg += 2) {
+                int off = sg * DIR_OFFSET[d], skips = sg < 0 ? 1 : 0;   // 後ろ向き (−) だけ、別の空点を 1 つ越える
+                for (int k = 1; k <= 4; k++) {
+                    int f = A + k * off;
+                    if (b->cell[f] == O) continue;
+                    if (b->cell[f] != EMPTY) break;
+                    int sh = b->pat[O][f][d];
+                    if (cs_p4(b, O, f) >= P4_FLEX4 && sh >= P_B4) {
+                        if (sh == P_F4) { cs_def_line(b, O, f, d, out, &n); return n; }
+                        cs_add(out, &n, f);
+                        for (int d2 = 0; d2 < 4; d2++)
+                            for (int s2 = -1; s2 <= 1; s2 += 2) {
+                                int e = cs_beyond(b, f, s2 * DIR_OFFSET[d2], O);
+                                if (e >= 0 && b->pat[O][e][d2] >= P_B4) cs_add(out, &n, e);
+                            }
+                        return n;
                     }
+                    if (skips-- <= 0) break;
                 }
             }
         }
     }
-    if (n == 0) {
-        int cand[CS_MAXMV], nc = cs_candidates(b, cand);
-        for (int i = 0; i < nc; i++)
-            if (b->pat4[O][cand[i]] >= P4_BLOCK4) cs_add(out, &n, cand[i]);
-    }
+    int cand[CS_MAXMV], nc = cs_candidates(b, cand);
+    for (int i = 0; i < nc; i++)
+        if (cs_fourish(b, O, cand[i])) cs_add(out, &n, cand[i]);
+    return n;
+}
+
+static int cs_drop_fours(const Board *b, int S, int *out, int n) {
     int m = 0;
     for (int i = 0; i < n; i++)
-        if (b->pat4[S][out[i]] < P4_BLOCK4) out[m++] = out[i];
+        if (!cs_fourish(b, S, out[i])) out[m++] = out[i];
     return m;
+}
+
+static int cs_def_f4(Board *b, int S, int O, int *out) {
+    cs.markgen++;
+    return cs_drop_fours(b, S, out, cs_def_f4_raw(b, O, out));
 }
 
 // 四三の受け。*empty = 1 なら受けがない (普通の段へ)
@@ -560,36 +637,54 @@ static int cs_def_43(Board *b, int S, int O, int t, int *out, int *empty) {
     cs_add(out, &n, t);
     uint8_t pt[4];
     memcpy(pt, b->pat[O][t], 4);
-    board_move_color(b, t, O);
-    for (int d = 0; d < 4 && !*empty; d++) {
+    int far[4][2];   // [方向][側] 三の受けの一番外の点までの距離 (0 = なし)
+    uint8_t is[4][2][5] = {{{0}}};
+    memset(far, 0, sizeof far);
+    for (int d = 0; d < 4; d++) {
+        if (pt[d] != P_F3) continue;
+        // 守りの石を置くと t の線の形が活三より下がる空点だけが受け
+        uint32_t key = board_key(b, t, d);
+        for (int sd = 0; sd < 2; sd++)
+            for (int k = 1; k <= 4; k++) {
+                int o = sd ? k : -k, q = t + o * DIR_OFFSET[d];
+                if (b->cell[q] != EMPTY) continue;
+                if (pattern_of(O, key | (uint32_t)S << (2 * key_slot(o))) >= P_F3) continue;
+                cs_add(out, &n, q);
+                is[d][sd][k] = 1, far[d][sd] = k;
+            }
+    }
+    cs_put(b, t, O);
+    for (int d = 0; d < 4; d++) {
         int off = DIR_OFFSET[d];
-        if (pt[d] == P_F3) {
-            for (int k = -5; k <= 5; k++) {
-                int q = t + k * off;
-                if (k && b->cell[q] == EMPTY && b->pat[O][q][d] >= P_B4) cs_add(out, &n, q);
+        if (pt[d] == P_F3 && cs_restricted(O)) {
+            // 片側の受けの点が黒の本当の禁じ手なら、反対側の受けのすぐ外の空点も受け
+            for (int sd = 0; sd < 2; sd++) {
+                int so = sd ? off : -off, bad = 0;
+                for (int k = 1; k <= 4 && !bad; k++) bad = is[d][sd][k] && cs_forbidden(b, t + k * so);
+                if (!bad) continue;
+                int e = cs_beyond(b, t - far[d][!sd] * so, -so, O);
+                if (e >= 0) cs_add(out, &n, e);
             }
         } else if (pt[d] == P_B4) {
             int q = -1;
             for (int k = -4; k <= 4 && q < 0; k++)
                 if (k && b->cell[t + k * off] == EMPTY && b->pat[O][t + k * off][d] == P_F5) q = t + k * off;
             if (q < 0) continue;
-            if (b->pat4[S][q] >= P4_BLOCK4) { *empty = 1; break; }
+            if (cs_p4(b, S, q) >= P4_BLOCK4) { *empty = 1; break; }
             cs_add(out, &n, q);
-            for (int d2 = 0; d2 < 4; d2++) {
-                int o2 = DIR_OFFSET[d2];
-                for (int j = -4; j <= 4; j++) {
-                    int r = q + j * o2;
-                    if (j && b->cell[r] == EMPTY && b->pat[S][r][d2] >= P_B3) cs_add(out, &n, r);
-                }
-            }
+            // q から 8 方向に、自分の石を越えながら、止め三以上を作れる空点が続く間
+            for (int d2 = 0; d2 < 4; d2++)
+                for (int s2 = -1; s2 <= 1; s2 += 2)
+                    for (int j = 1; j <= 4; j++) {
+                        int r = q + j * s2 * DIR_OFFSET[d2];
+                        if (b->cell[r] == S) continue;
+                        if (b->cell[r] != EMPTY || b->pat[S][r][d2] < P_B3) break;
+                        cs_add(out, &n, r);
+                    }
         }
     }
     board_undo(b);
-    if (*empty) return 0;
-    int m = 0;
-    for (int i = 0; i < n; i++)
-        if (b->pat4[S][out[i]] < P4_BLOCK4) out[m++] = out[i];
-    return m;
+    return *empty ? 0 : cs_drop_fours(b, S, out, n);
 }
 
 // ---------------------------------------------------------------- 並べ方と取り出し (§4)
@@ -610,7 +705,7 @@ typedef struct {
     int n, i;
     int key[CS_MAXMV];   // 点 << 10 | (1023 − 番地)
     int t43;        // 四三の点
-    int prev;       // 直前の手 (応手の加点、§4.3 の相手の直前の手)
+    int prev;       // 直前の手 (応手の加点)
     int vcf;        // 1 = VCF の攻めの節点の取り出し (§4.5)
     int vthr;       // VCF: 四の等級の下限
 } CsPicker;
@@ -634,7 +729,7 @@ static void cs_pick_init(CsPicker *pk, Board *b, int ttm, int t5, int oppf4, int
     }
     else if (oppf4) {
         pk->stage = CS_ST_F4;
-        if (ttm >= 0 && !(b->pat4[BLACK][ttm] >= P4_BLOCK4 || b->pat4[WHITE][ttm] >= P4_BLOCK4 || cs_fbd(b, ttm))) ttm = -1;
+        if (ttm >= 0 && !(cs_p4(b, BLACK, ttm) >= P4_BLOCK4 || cs_p4(b, WHITE, ttm) >= P4_BLOCK4 || cs_p4(b, BLACK, ttm) == CS_P4_FBD)) ttm = -1;
     } else if ((pk->t43 = cs_real43(b, O)) >= 0) pk->stage = CS_ST_43;
     else pk->stage = CS_ST_NORMAL;
     pk->tt = ttm;
@@ -655,7 +750,7 @@ static void cs_pick_gen(CsPicker *pk, Board *b) {
             n = cs_def_43(b, S, O, pk->t43, list, &empty);
             if (empty) pk->stage = CS_ST_NORMAL, n = 0;
         } else if (pk->stage == CS_ST_F4) {
-            n = cs_def_f4(b, S, O, pk->prev, list);
+            n = cs_def_f4(b, S, O, list);
         }
         if (pk->stage == CS_ST_NORMAL) {
             n = cs_candidates(b, list);
@@ -664,16 +759,16 @@ static void cs_pick_gen(CsPicker *pk, Board *b) {
             // 自分の四の手 (受けと重なる点は受けの側から除いてある)
             int cand[CS_MAXMV], nc = cs_candidates(b, cand);
             for (int i = 0; i < nc; i++)
-                if (b->pat4[S][cand[i]] >= P4_BLOCK4) list[n++] = cand[i];
+                if (cs_fourish(b, S, cand[i])) list[n++] = cand[i];
         }
         int cmv = cm ? cs.cm_move[O][pk->prev] : -1, cmk = cm ? cs.cm_p4[O][pk->prev] : 0;
         int k = 0;
         for (int i = 0; i < n; i++) {
             int x = list[i];
             if (x == pk->tt) continue;
-            int s = cs_table_score(b, S, O, x);
-            if (hist) s += b->pat4[S][x] >= P4_FLEX3 ? cs.hatk[S][x] / csp.oatk : cs.hq[S][x] / csp.oq;
-            if (cm && cmv == x && cmk <= b->pat4[S][x]) s += csp.ocm;
+            int s = cs_table_score(b, S, O, x), px = cs_p4(b, S, x);
+            if (hist) s += px >= P4_FLEX3 ? cs.hatk[S][x] / csp.oatk : cs.hq[S][x] / csp.oq;
+            if (cm && cmv == x && cmk <= px) s += csp.ocm;
             pk->key[k++] = cs_key(s, x);
         }
         pk->n = k;
@@ -693,7 +788,7 @@ static void cs_pick_init_vcf(CsPicker *pk, Board *b, int ttm, double d, int s2p4
         return;
     }
     pk->stage = CS_ST_NORMAL;
-    if (ttm >= 0 && (b->cell[ttm] != EMPTY || b->pat4[S][ttm] < P4_BLOCK4)) ttm = -1;
+    if (ttm >= 0 && (b->cell[ttm] != EMPTY || cs_p4(b, S, ttm) < P4_BLOCK4)) ttm = -1;
     pk->tt = ttm;
     int plain = d >= -1 || (s2p4 >= P4_BLOCK4_PLUS && s4p4 >= P4_BLOCK4_PLUS);
     pk->vthr = plain ? P4_BLOCK4 : P4_BLOCK4_PLUS;
@@ -708,7 +803,7 @@ static void cs_pick_gen_vcf(CsPicker *pk, Board *b) {
         return;
     }
     int have = 0;
-    for (int k = pk->vthr; k <= P4_FLEX4; k++) have += b->p4cnt[S][k];
+    for (int k = pk->vthr; k <= P4_FLEX4; k++) have += cs_n(b, S, k);
     if (!have) return;
     int last = -1;
     for (int i = b->nmoves - 1; i >= 0; i--)
@@ -717,8 +812,7 @@ static void cs_pick_gen_vcf(CsPicker *pk, Board *b) {
     int k = 0;
     for (int i = 0; i < cs_noffvcf; i++) {
         int x = last + cs_offvcf[i];
-        if (b->cell[x] != EMPTY || b->pat4[S][x] < pk->vthr || x == pk->tt) continue;
-        if (cs_restricted(S) && cs_fshape[b->pidx[BLACK][x]]) continue;
+        if (b->cell[x] != EMPTY || cs_p4(b, S, x) < pk->vthr || x == pk->tt) continue;
         pk->key[k++] = cs_key(cs_table_score(b, S, O, x), x);
     }
     pk->n = k;
@@ -761,8 +855,8 @@ static void cs_pick_finish(CsPicker *pk, Board *b, int skip, CsStack *ss, int mo
     pk->i = pk->n;
     if (last < 0) return;
     ss->moveCount = moveCount;
-    ss->p4[BLACK] = b->pat4[BLACK][last];
-    ss->p4[WHITE] = b->pat4[WHITE][last];
+    ss->p4[BLACK] = (int8_t)cs_p4(b, BLACK, last);
+    ss->p4[WHITE] = (int8_t)cs_p4(b, WHITE, last);
 }
 
 // 根: 取り出しの順に根の候補だけを返し、取り出しが生成しなかった根の候補は最後に根の並びの順に返す
@@ -808,8 +902,8 @@ static int cs_vcf_atk(int alpha, int beta, double d, int ply, int pvNode);
 
 static inline void cs_rec_move(CsStack *ss, const Board *b, int m) {
     ss->move = m;
-    ss->p4[BLACK] = b->pat4[BLACK][m];
-    ss->p4[WHITE] = b->pat4[WHITE][m];
+    ss->p4[BLACK] = (int8_t)cs_p4(b, BLACK, m);
+    ss->p4[WHITE] = (int8_t)cs_p4(b, WHITE, m);
 }
 
 static int cs_vcf_def(int alpha, int beta, double d, int ply, int pvNode) {
@@ -861,7 +955,7 @@ static int cs_vcf_atk(int alpha, int beta, double d, int ply, int pvNode) {
     int oldAlpha = alpha;
     CsTTE e;
     int hit = cs_tt_probe(b->hash, ply, &e);
-    if (hit && e.depth >= d && e.value != CS_NONE) {
+    if (!pvNode && hit && e.depth >= d && e.value != CS_NONE) {   // PV の節点では打ち切りにも窓にも使わない
         if (e.bound & CS_B_LOWER) alpha = alpha > e.value ? alpha : e.value;
         if (e.bound & CS_B_UPPER) beta = beta < e.value ? beta : e.value;
         if (alpha >= beta) return e.value;
@@ -963,7 +1057,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode, int cut
         if (alpha >= beta) return alpha;
     }
     int t5 = b->p4cnt[O][P4_FIVE] > 0;
-    int t4 = t5 || has_flex4(b, O);
+    int t4 = t5 || cs_n(b, O, P4_FLEX4) > 0;
     int ntype = pvNode ? 0 : cutNode ? 1 : 2;
     int di = (int)d > 31 ? 31 : (int)d;
     if (cs_stat_on) cs_st[ntype][di][0]++;
@@ -978,7 +1072,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode, int cut
     if (skip < 0) ss->ttPv = pvNode || (tthit && e.pv);
     ss[1].ttPv = 0;
     if (!pvNode && tthit && e.depth >= d && ttValue != CS_NONE && (e.bound & (ttValue >= beta ? CS_B_LOWER : CS_B_UPPER))) {
-        if (ttMove >= 0 && b->cell[ttMove] == EMPTY && !t4 && b->pat4[S][ttMove] < P4_FLEX3) {
+        if (ttMove >= 0 && b->cell[ttMove] == EMPTY && !t4 && cs_p4(b, S, ttMove) < P4_FLEX3) {
             int bonus = cs_hbonus(d);
             if (ttValue >= beta) cs_hupd(&cs.hq[S][ttMove], bonus), cs_killer(ss, ttMove);
             else cs_hupd(&cs.hq[S][ttMove], -bonus);
@@ -1026,7 +1120,6 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode, int cut
             if (ss->staticEval >= beta + nm) {
                 double r = csp.nm_r + d / csp.nm_rd;
                 ss->move = CS_PASS;
-                ss->p4[BLACK] = ss->p4[WHITE] = P4_NONE;
                 board_pass(b);
                 int v = -cs_search(-beta, -beta + 1, d - r, ply + 1, 0, !cutNode);
                 board_pass(b);
@@ -1065,18 +1158,14 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode, int cut
     double complexity;
     {
         int sum = 0;
-        for (int k = P4_FLEX2; k <= P4_BLOCK4_PLUS; k++) sum += b->p4cnt[S][k] + b->p4cnt[O][k];
+        for (int k = P4_FLEX2; k <= P4_BLOCK4_PLUS; k++) sum += cs_n(b, S, k) + cs_n(b, O, k);
         complexity = cs_lnc[sum < 2047 ? sum : 2047];
     }
     int lfh = CS_ON(CS_OFF_LFH) && !pvNode && cutNode && eval >= beta + csp.lfh_a * cs_floor(d) + csp.lfh_b * t4;
     int prevMove = ss[-1].move;
     int prevOnBoard = prevMove >= 0;
-    int defPrev = prevOnBoard ? prevMove : (prevMove == -1 && b->nmoves > 0 ? b->moves[b->nmoves - 1] : -1);
     CsPicker pk;
-    cs_pick_init(&pk, b, ttMove, t5, t4 && !t5, defPrev);
-    pk.prev = defPrev;
-    int cmPrev = prevOnBoard ? prevMove : -1;
-    if (pk.stage == CS_ST_NORMAL && cmPrev < 0) pk.prev = -1;   // 応手の加点は積み重ねの直前の手だけ
+    cs_pick_init(&pk, b, ttMove, t5, t4 && !t5, prevOnBoard ? prevMove : -1);   // 応手の加点は積み重ねの直前の手だけ
 
     if (cs_stat_on) cs_st[ntype][di][1]++;
     int moveCount = 0, bestMove = -1, bestValue = -CS_INF, m;
@@ -1087,13 +1176,13 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode, int cut
         if (m == skip) continue;
         moveCount++;
         ss->moveCount = moveCount;
-        ss->p4[BLACK] = b->pat4[BLACK][m];
-        ss->p4[WHITE] = b->pat4[WHITE][m];
-        int p4s = b->pat4[S][m], p4o = b->pat4[O][m];
+        ss->p4[BLACK] = (int8_t)cs_p4(b, BLACK, m);
+        ss->p4[WHITE] = (int8_t)cs_p4(b, WHITE, m);
+        int p4s = ss->p4[S], p4o = ss->p4[O];
         // §8.2 手の性質
-        int fbd = cs_fbd(b, m);
+        int fbd = ss->p4[BLACK] == CS_P4_FBD;
         int important = p4s >= P4_FLEX2_2X || p4o >= P4_FLEX3 || fbd;
-        int trivial = b->pat4[BLACK][m] == P4_NONE && b->pat4[WHITE][m] == P4_NONE;
+        int trivial = ss->p4[BLACK] == P4_NONE && ss->p4[WHITE] == P4_NONE;
         int distOppo = cs_dist(m, ss[-1].move), distSelf = cs_dist(m, ss[-2].move);
         int distract = distSelf > 5 && distOppo > 4;
         // §5.1 浅い所の枝刈り
@@ -1166,7 +1255,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode, int cut
                 if (distSelf > 4) r += csp.r_far2 / 100.0;
             }
             if (!t4 && ss[-2].p4[S] >= P4_FLEX3 && (sp4s >= P4_FLEX3 || (distSelf <= 4 && sp4s >= P4_FLEX2_2X))) r -= csp.r_cont / 100.0;
-            if (fbd) r -= csp.r_fbd / 100.0;
+            if (ss->p4[BLACK] == CS_P4_FBD) r -= csp.r_fbd / 100.0;
             int stat = cs.hatk[S][m] + cs_fdiv(cs.hq[S][m] * 3, 4) - csp.hr_c;
             ss->statScore = stat;
             r -= (double)stat / (csp.hr_a + csp.hr_b * (d * 10 > csp.hr_d));
@@ -1196,6 +1285,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode, int cut
         if (rootNode) {
             CsRootMove *rm = &cs.root[cs.rootidx[m]];
             rm->last = v;
+            rm->pass = cs.rootPass;
             if (moveCount == 1 || v > alpha) {
                 rm->score = v;
                 rm->pv[0] = m;
@@ -1242,7 +1332,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode, int cut
         return v;
     }
     if (bestMove >= 0) {
-        int x = bestMove, bonus = cs_hbonus(d), p4x = b->pat4[S][x];
+        int x = bestMove, bonus = cs_hbonus(d), p4x = cs_p4(b, S, x);
         if (p4x >= P4_FLEX3) cs_hupd(&cs.hatk[S][x], bonus);
         else if (!t4) {
             cs_hupd(&cs.hq[S][x], bonus);
@@ -1250,7 +1340,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode, int cut
             for (int i = 0; i < nquiet; i++) cs_hupd(&cs.hq[S][quietList[i]], -bonus);
         }
         for (int i = 0; i < natk; i++) cs_hupd(&cs.hatk[S][atkList[i]], -bonus);
-        if (!t5 && prevOnBoard) cs.cm_move[O][prevMove] = (int16_t)x, cs.cm_p4[O][prevMove] = (uint8_t)p4x;
+        if (!t5 && prevOnBoard) cs.cm_move[O][prevMove] = (int16_t)x, cs.cm_p4[O][prevMove] = (int8_t)p4x;
     }
     int bound = bestValue >= beta ? CS_B_LOWER : (pvNode && bestMove >= 0) ? CS_B_EXACT : CS_B_UPPER;
     if (bestValue <= alpha) ss->ttPv = ss->ttPv || (ss[-1].ttPv && d > 3);
@@ -1270,12 +1360,15 @@ static void cs_root_candidates(Board *b) {
     else if (b->p4cnt[O][P4_FIVE]) {
         q = find_unique_cell(b, O, P4_FIVE);
         if (!(cs_restricted(S) && cs_forbidden(b, q))) list[n++] = q;
-    } else if ((q = has_flex4(b, S) ? legal_flex4(b, S) : -1) >= 0) list[n++] = q;
+    } else if (cs_n(b, S, P4_FLEX4)) {
+        int cand[CS_MAXMV], nc = cs_candidates(b, cand);
+        for (int i = 0; i < nc && n == 0; i++)
+            if (cs_p4(b, S, cand[i]) == P4_FLEX4) list[n++] = cand[i];
+    }
     else {
         CsPicker pk;
-        int oppf4 = has_flex4(b, O);
-        int prev = b->nmoves > 0 ? b->moves[b->nmoves - 1] : -1;
-        cs_pick_init(&pk, b, -1, 0, oppf4, prev);
+        int oppf4 = cs_n(b, O, P4_FLEX4) > 0;
+        cs_pick_init(&pk, b, -1, 0, oppf4, -1);
         pk.tt = -1;
         cs_pick_gen(&pk, b);
         for (int i = 0; i < pk.n; i++) {
@@ -1294,7 +1387,7 @@ static void cs_root_candidates(Board *b) {
     }
     for (int i = 0; i < n; i++) {
         CsRootMove *rm = &cs.root[cs.nroot++];
-        rm->pos = list[i], rm->score = CS_NONE, rm->last = CS_NONE, rm->prev = CS_NONE, rm->pvlen = 1, rm->pv[0] = list[i];
+        rm->pos = list[i], rm->score = CS_NONE, rm->last = CS_NONE, rm->pass = 0, rm->pvlen = 1, rm->pv[0] = list[i];
     }
 }
 
@@ -1348,6 +1441,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     }
     for (int k = 1; k <= 4; k++) cs.stack[4 - k].staticEval = (k & 1) ? -cs.rootEval : cs.rootEval;
     cs.rootBest = -1;
+    cs.rootPass = 0;
     for (int p = 0; p < NCELL; p++) cs.rootidx[p] = -1;
     cs_root_candidates(b);
     for (int i = 0; i < cs.nroot; i++) cs.rootidx[cs.root[i].pos] = i;
@@ -1360,7 +1454,6 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     if (maxd > csp.max_depth) maxd = csp.max_depth;
     for (int D = 2; D <= maxd; D++) {
         if (D > 2 && lim->soft_ms > 0 && now_ms() - c->t0 >= lim->soft_ms) break;
-        for (int i = 0; i < cs.nroot; i++) cs.root[i].prev = cs.root[i].score;
         int delta = csp.asp_delta, alpha = -CS_INF, beta = CS_INF, fh = 0, v = 0;
         if (D >= csp.asp_d && prevValue != CS_NONE) {
             alpha = prevValue - delta, beta = prevValue + delta;
@@ -1372,7 +1465,15 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
             if (adj < 1) adj = 1;
             cs.rootDelta = beta - alpha;
             cs.rootAlpha = alpha;
+            cs.rootPass++;
             v = cs_search(alpha, beta, adj, 0, 1, 0);
+            if (c->stop) {
+                // 途中で止まった: この読みで 1 手でも終えていれば、まだ読んでいない手の値は「なし」。1 手も終えていなければ前の値のまま
+                int any = 0;
+                for (int i = 0; i < cs.nroot; i++) any |= cs.root[i].pass == cs.rootPass;
+                for (int i = 0; i < cs.nroot && any; i++)
+                    if (cs.root[i].pass != cs.rootPass) cs.root[i].score = CS_NONE;
+            }
             // 並べ直し: 値の高い順の安定な並べ替え (「なし」は一番下)
             for (int i = 1; i < cs.nroot; i++) {
                 CsRootMove t = cs.root[i];
@@ -1395,8 +1496,14 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
             delta = delta * (3 + (v < 0 ? -v : v) / 1024) / 4 + csp.asp_add;
         }
         if (c->stop) {
-            // 止まった反復の値は使わない (前の反復の値と並びに戻す)
-            for (int i = 0; i < cs.nroot; i++) cs.root[i].score = cs.root[i].prev;
+            // 終えた手の値を使う (§2.2)。先頭に値がなければ前の反復の結果のまま
+            const CsRootMove *r0 = &cs.root[0];
+            if (r0->score != CS_NONE) {
+                res->move = r0->pos;
+                res->score = r0->score;
+                res->pvlen = r0->pvlen;
+                memcpy(res->pv, r0->pv, sizeof(int) * r0->pvlen);
+            }
             break;
         }
         CsRootMove *best = &cs.root[0];
