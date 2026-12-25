@@ -28,6 +28,8 @@ EvalParams g_eval_params = {
     .race_opp = {0, 732, -927, -385, 19, 0, 0},
 };
 
+int g_eval_f33 = 0;   // p_ev_f33: 黒の三三を含む禁じ手の点の値 (既定 0 = 今のまま)
+
 int eval_cell_class(const Rule *rule, int color, const uint8_t pats[4]) {
     int p4 = combine_pattern4(pats);
     if (color == BLACK && rule_has_forbidden(rule) && p4 != P4_FIVE) {
@@ -39,6 +41,14 @@ int eval_cell_class(const Rule *rule, int color, const uint8_t pats[4]) {
         // 黒の禁じ手 (長連・四四) の点は打てないので価値なし。三三は再帰判定しないと
         // 本物か分からないが、多くは禁じ手なので活三 1 つと同じに見る
         if ((rule->forbid_overline && ol) || (rule->forbid_44 && fours >= 2)) return -1;
+        // ev_f33 (16.143): 四三三 (止め四 1 本 + 活三 2 本以上) も三三の禁じ手だが、形は四三なので大きな加点が付いたままだった。
+        // ビット 1 = 四三三の点を価値なしに、ビット 2 = 三三の点も価値なしに
+        if (rule->forbid_33 && p4 == P4_BLOCK4_FLEX3 && (g_eval_f33 & 1)) {
+            int threes = 0;
+            for (int d = 0; d < 4; d++) threes += pats[d] == P_F3;
+            if (threes >= 2) return -1;
+        }
+        if (rule->forbid_33 && p4 == P4_FLEX3_2X && (g_eval_f33 & 2)) return -1;
         if (rule->forbid_33 && p4 == P4_FLEX3_2X) p4 = P4_FLEX3;
     }
     return p4;
