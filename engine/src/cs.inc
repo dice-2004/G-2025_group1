@@ -269,7 +269,8 @@ static struct {
     int rootDone;           // 1 回以上の反復を終えた (根の置換表の手に、いま並んでいる根の手の先頭を使う)
     int seldepth;
     CsLine line[CS_MAXPLY + 12];    // [根からの手数] その節点の値を決めた筋 (案 CF)
-    float rhc[3][NCELL], rhn[3][NCELL], rhC[3], rhN[3], rkc[2][3][NCELL], rkn[2][3][NCELL], rkC[2][3], rkN[2][3], rhe[3][NCELL], rsC[64], rsN[64], rpd[3][NCELL][256], rpn[3][NCELL][256];     // 案 RH: 2 番目以降で読んで切れた重み・読んだ重み (升ごと、全体)
+    float rhc[3][NCELL], rhn[3][NCELL], rhC[3], rhN[3], rkc[2][3][NCELL], rkn[2][3][NCELL], rkC[2][3], rkN[2][3], rhe[3][NCELL], rsC[64], rsN[64];
+    struct { float d, n; } rp2[3][NCELL][256];   // 案 RP: 期待との差の重み・読んだ重み (形ごと)     // 案 RH: 2 番目以降で読んで切れた重み・読んだ重み (升ごと、全体)
     float ocs[3][NCELL], ocn[3][NCELL], ocS, ocQ, ocN;      // 案 OC: 葉の評価 (黒から見た値) の和と数 (占めた色と升ごと、全体。ocQ は 2 乗の和)
     unsigned ocTick;
     int rootn;              // 根の石の数
@@ -877,7 +878,7 @@ static inline int cs_hval(int S, int x, int ps, int po) {
     }
     float r = (cs.rhc[S][x] + k * all) / (cs.rhn[S][x] + k) - all;
     if (csp.rs) r = (cs.rhc[S][x] - cs.rhe[S][x]) / (cs.rhn[S][x] + k);
-    if (csp.rp) r = (cs.rpd[S][x][(ps & 15) << 4 | (po & 15)] + csp.rp * r) / (cs.rpn[S][x][(ps & 15) << 4 | (po & 15)] + csp.rp);
+    if (csp.rp) r = (cs.rp2[S][x][(ps & 15) << 4 | (po & 15)].d + csp.rp * r) / (cs.rp2[S][x][(ps & 15) << 4 | (po & 15)].n + csp.rp);
     r = csp.hrange * r / (r > 0 ? 1.0001f - all : all + 1e-4f);
     return r > csp.hrange ? csp.hrange : r < -csp.hrange ? -csp.hrange : (int)r;
 }
@@ -909,7 +910,7 @@ static void cs_rh_record(const Board *b, int S, int O, const int16_t *tried, int
         cs.rhn[S][x] += w, cs.rhc[S][x] += hit;
         if (csp.rp) {
             int q = (cs_p4(b, S, x) & 15) << 4 | (cs_p4(b, O, x) & 15);
-            cs.rpd[S][x][q] += hit - w * e, cs.rpn[S][x][q] += w;
+            cs.rp2[S][x][q].d += hit - w * e, cs.rp2[S][x][q].n += w;
         }
     }
     cs.rhN[S] += w * (n - 1), cs.rhC[S] += w;
@@ -1322,7 +1323,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     memset(cs.hist, 0, sizeof cs.hist);
     memset(cs.ocs, 0, sizeof cs.ocs), memset(cs.ocn, 0, sizeof cs.ocn), cs.ocS = cs.ocQ = cs.ocN = 0, cs.ocTick = 0, cs.rootn = b->nmoves;
     memset(cs.rkc, 0, sizeof cs.rkc), memset(cs.rkn, 0, sizeof cs.rkn), memset(cs.rkC, 0, sizeof cs.rkC), memset(cs.rkN, 0, sizeof cs.rkN);
-    memset(cs.rhe, 0, sizeof cs.rhe), memset(cs.rsC, 0, sizeof cs.rsC), memset(cs.rsN, 0, sizeof cs.rsN), memset(cs.rpd, 0, sizeof cs.rpd), memset(cs.rpn, 0, sizeof cs.rpn);
+    memset(cs.rhe, 0, sizeof cs.rhe), memset(cs.rsC, 0, sizeof cs.rsC), memset(cs.rsN, 0, sizeof cs.rsN), memset(cs.rp2, 0, sizeof cs.rp2);
     memset(cs.rhc, 0, sizeof cs.rhc), memset(cs.rhn, 0, sizeof cs.rhn), memset(cs.rhC, 0, sizeof cs.rhC), memset(cs.rhN, 0, sizeof cs.rhN);
     memset(cs.cm, -1, sizeof cs.cm);
     cs_cnt_rebuild(b);
