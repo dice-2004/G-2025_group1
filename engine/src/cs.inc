@@ -275,8 +275,8 @@ static struct {
     int rootDone;           // 1 回以上の反復を終えた (根の置換表の手に、いま並んでいる根の手の先頭を使う)
     int seldepth;
     CsLine line[CS_MAXPLY + 12];    // [根からの手数] その節点の値を決めた筋 (案 CF)
-    float rhc[3][NCELL], rhn[3][NCELL], snM[2][36], rrn[8][256], rrh[8][256], rrN[8], rrH[8], rhC[3], rhN[3], rkc[2][3][NCELL], rkn[2][3][NCELL], rkC[2][3], rkN[2][3], rhe[3][NCELL], rsC[64], rsN[64];
-    struct { float d, n; } rp2[3][NCELL][256], rq2[2][3][16][256];   // 案 RP: 期待との差の重み・読んだ重み (形ごと)     // 案 RH: 2 番目以降で読んで切れた重み・読んだ重み (升ごと、全体)
+    float rhA[3], snM[2][36], rrn[8][256], rrh[8][256], rrN[8], rrH[8], rhC[3], rhN[3], rkc[2][3][NCELL], rkn[2][3][NCELL], rkC[2][3], rkN[2][3], rhe[3][NCELL], rsC[64], rsN[64];
+    struct { float d, n; } rh2[3][NCELL], rp2[3][NCELL][256], rq2[2][3][16][256];   // 案 RP: 期待との差の重み・読んだ重み (形ごと)     // 案 RH: 2 番目以降で読んで切れた重み・読んだ重み (升ごと、全体)
     float ocs[3][NCELL], ocn[3][NCELL], ocS, ocQ, ocN;      // 案 OC: 葉の評価 (黒から見た値) の和と数 (占めた色と升ごと、全体。ocQ は 2 乗の和)
     unsigned ocTick;
     int rootn;              // 根の石の数
@@ -896,20 +896,20 @@ static float cs_rq_val(const Board *b, int S, int x, int q) {
     return r;
 }
 static inline float cs_rp_rate(int S, int x, int q, float all) {
-    float r = (cs.rhc[S][x] + 64 * all) / (cs.rhn[S][x] + 64) - all;
+    float r = (cs.rh2[S][x].d + 64 * all) / (cs.rh2[S][x].n + 64) - all;
     return csp.rp ? (cs.rp2[S][x][q].d + csp.rp * r) / (cs.rp2[S][x][q].n + csp.rp) : r;
 }
 static inline int cs_hval(int S, int x, int ps, int po) {
     if (!csp.rh) return cs.hist[S][x];
-    float all = cs.rhC[S] / (cs.rhN[S] + 1e-6f), k = 64;     // k = 全体の割合を信じる重み
+    float all = cs.rhA[S], k = 64;     // k = 全体の割合を信じる重み
     if (csp.rk) {
         int a = (csp.rk & 1) && ps >= P4_FLEX3;
         all = cs.rkC[a][S] / (cs.rkN[a][S] + 1e-6f);
         float r = (cs.rkc[a][S][x] + k * all) / (cs.rkn[a][S][x] + k) - all;
         return (int)(csp.hrange * r / (r > 0 ? 1.0001f - all : all + 1e-4f));
     }
-    float r = (cs.rhc[S][x] + k * all) / (cs.rhn[S][x] + k) - all;
-    if (csp.rs) r = (cs.rhc[S][x] - cs.rhe[S][x]) / (cs.rhn[S][x] + k);
+    float r = (cs.rh2[S][x].d + k * all) / (cs.rh2[S][x].n + k) - all;
+    if (csp.rs) r = (cs.rh2[S][x].d - cs.rhe[S][x]) / (cs.rh2[S][x].n + k);
     if (csp.rp) r = (cs.rp2[S][x][(ps & 15) << 4 | (po & 15)].d + csp.rp * r) / (cs.rp2[S][x][(ps & 15) << 4 | (po & 15)].n + csp.rp);
     if (csp.rq) r += cs_rq_val(cs.b, S, x, (ps & 15) << 4 | (po & 15));
     r = csp.hrange * r / (r > 0 ? 1.0001f - all : all + 1e-4f);
@@ -949,13 +949,14 @@ static void cs_rh_record(const Board *b, int S, int O, const int16_t *tried, int
                     cs.rq2[j][S][k][q].d += t, cs.rq2[j][S][k][q].n += w;
                 }
         }
-        cs.rhn[S][x] += w, cs.rhc[S][x] += hit;
+        cs.rh2[S][x].n += w, cs.rh2[S][x].d += hit;
         if (csp.rp) {
             int q = (cs_p4(b, S, x) & 15) << 4 | (cs_p4(b, O, x) & 15);
             cs.rp2[S][x][q].d += hit - w * e, cs.rp2[S][x][q].n += w;
         }
     }
     cs.rhN[S] += w * (n - 1), cs.rhC[S] += w;
+    cs.rhA[S] = cs.rhC[S] / (cs.rhN[S] + 1e-6f);
 }
 
 // ---------------------------------------------------------------- 占めた升の値打ち (案 OC)
@@ -995,7 +996,7 @@ static void cs_line_credit(int S, const CsLine *a, int k, int b, int pct) {
         cs_hupd(&cs.hist[S][a->m[i]], w);
         if (csp.rh) {
             float u = (float)w / csp.hb_a;
-            cs.rhc[S][a->m[i]] += u, cs.rhn[S][a->m[i]] += u, cs.rhC[S] += u, cs.rhN[S] += u;
+            cs.rh2[S][a->m[i]].d += u, cs.rh2[S][a->m[i]].n += u, cs.rhC[S] += u, cs.rhN[S] += u, cs.rhA[S] = cs.rhC[S] / (cs.rhN[S] + 1e-6f);
         }
     }
 }
@@ -1421,7 +1422,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     memset(cs.ocs, 0, sizeof cs.ocs), memset(cs.ocn, 0, sizeof cs.ocn), cs.ocS = cs.ocQ = cs.ocN = 0, cs.ocTick = 0, cs.rootn = b->nmoves;
     memset(cs.rkc, 0, sizeof cs.rkc), memset(cs.rkn, 0, sizeof cs.rkn), memset(cs.rkC, 0, sizeof cs.rkC), memset(cs.rkN, 0, sizeof cs.rkN);
     memset(cs.rhe, 0, sizeof cs.rhe), memset(cs.rsC, 0, sizeof cs.rsC), memset(cs.rsN, 0, sizeof cs.rsN), memset(cs.rp2, 0, sizeof cs.rp2), memset(cs.rq2, 0, sizeof cs.rq2);
-    memset(cs.rhc, 0, sizeof cs.rhc), memset(cs.rhn, 0, sizeof cs.rhn), memset(cs.rhC, 0, sizeof cs.rhC), memset(cs.rhN, 0, sizeof cs.rhN);
+    memset(cs.rh2, 0, sizeof cs.rh2), memset(cs.rhA, 0, sizeof cs.rhA), memset(cs.rhC, 0, sizeof cs.rhC), memset(cs.rhN, 0, sizeof cs.rhN);
     memset(cs.cm, -1, sizeof cs.cm);
     cs_cnt_rebuild(b);
     cs.seldepth = 0;
