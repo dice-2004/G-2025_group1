@@ -28,6 +28,17 @@ static struct {
     int ot[P_COUNT];   // 線の形ごとの点 (DEAD..F5、CORE_SPEC §4.4)
     // T5 の節点の延長 (/100)
     int ext5;
+    // 反証の筋 (THINKING_LOG 16.145 案 CF、既定は 0): ビット 1 = 筋の升の手は n·10/cf_div 番目として削る、2 = 手数の上限も同じ順番で数える、
+    // 4 = 筋に触らない弱い手を n·cf_mul/10 番目として削る
+    int cf, cf_div, cf_mul;
+    // 後ろの順番での成績 (案 RH、既定は 0): 並べ方と削りの履歴を、2 番目以降で読んで切れた割合 (全体との差) に置き換える
+    int rh;
+    int rs, rp;   // 案 RS: 期待との差で数える (1 = 順番、2 = 静的な点の開き)。案 RP: 形ごとに数える (値 = 升の成績を信じる重み)
+    // 筋から履歴へ (16.145 3 巡目、既定は 0、%): la = 節点を切った筋で同じ側が後から打つ手に、手順ごとに la% ずつ減らして加点する。
+    // df = 全部の手が負けた節点で、相手の筋の升を負けた側の履歴に、df% から同じように減らして加点する
+    int la, df;
+    // 占めた升の値打ち (既定は 0): 葉の評価の「黒が占めたとき − 白が占めたとき」の平均の差 (葉の評価の標準偏差が単位) × oc を並べ方に足す (±oc で切る)
+    int oc;
     // 詰み・負けない手 1 つの反復の後、あと何回で止めるか。反復の最大の深さ
     int stop_it, max_depth;
 } csp = {
@@ -40,6 +51,7 @@ static struct {
     .ocm = 30, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
     .ext5 = 100,
+    .cf = 0, .cf_div = 25, .cf_mul = 13, .rh = 0, .rs = 0, .rp = 0, .la = 0, .df = 0, .oc = 0,
     .stop_it = 1, .max_depth = 99,
 };
 
@@ -59,6 +71,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(hb_a); CSP(hb_max); CSP(hrange); CSP(ohist);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5);
+    CSP(cf); CSP(cf_div); CSP(cf_mul); CSP(rh); CSP(rs); CSP(rp); CSP(la); CSP(df); CSP(oc);
     CSP(stop_it); CSP(max_depth);
     else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
     else return 0;
@@ -69,6 +82,8 @@ static int cs_set_param(const char *name, long v) {
     if (csp.hb_max > csp.hrange) csp.hb_max = csp.hrange;
     if (csp.r_hist < 1) csp.r_hist = 1;
     if (csp.asp_w < 1) csp.asp_w = 1;
+    if (csp.cf_div < 10) csp.cf_div = 10;
+    if (csp.cf_mul < 10) csp.cf_mul = 10;
     return 1;
 }
 
@@ -227,6 +242,10 @@ typedef struct {
     int pv[64], pvlen;
 } CsRootMove;
 
+// その節点の値を決めた手の並び (両者の手、先の手から)
+#define CS_LINE 12
+typedef struct { int n; int16_t m[CS_LINE]; } CsLine;
+
 static struct {
     Ctx *c;
     Board *b;
@@ -248,6 +267,11 @@ static struct {
     int rootPass;           // 根の読みの番号 (窓の読み直しごとに 1 進む)
     int rootDone;           // 1 回以上の反復を終えた (根の置換表の手に、いま並んでいる根の手の先頭を使う)
     int seldepth;
+    CsLine line[CS_MAXPLY + 12];    // [根からの手数] その節点の値を決めた筋 (案 CF)
+    float rhc[3][NCELL], rhn[3][NCELL], rhC[3], rhN[3], rhe[3][NCELL], rsC[64], rsN[64], rpd[3][NCELL][256], rpn[3][NCELL][256];     // 案 RH: 2 番目以降で読んで切れた重み・読んだ重み (升ごと、全体)
+    float ocs[3][NCELL], ocn[3][NCELL], ocS, ocQ, ocN;      // 案 OC: 葉の評価 (黒から見た値) の和と数 (占めた色と升ごと、全体。ocQ は 2 乗の和)
+    unsigned ocTick;
+    int rootn;              // 根の石の数
 } cs;
 
 // 4 方向の並びと向き (§4.2・§4.3): 右、下、右上、右下。+ が「前」、− が「後ろ」。CS_DIDX は線の形の番号 (DIR_OFFSET の番号)
@@ -675,6 +699,9 @@ static inline int cs_table_score(const Board *b, int S, int O, int x) {
 
 enum { CS_ST_T5, CS_ST_F4, CS_ST_43, CS_ST_NORMAL };
 
+static inline int cs_hval(int S, int x, int ps, int po);
+static int cs_oc(int x);
+
 typedef struct {
     int stage;      // CS_ST_*
     int tt;         // 最初に返す置換表の手 (-1 = なし)
@@ -742,8 +769,9 @@ static void cs_pick_gen(CsPicker *pk, Board *b) {
             int x = list[i];
             if (x == pk->tt) continue;
             int s = cs_table_score(b, S, O, x);
-            if (hist) s += csp.ohist * cs.hist[S][x] / csp.hrange;
+            if (hist) s += csp.ohist * cs_hval(S, x, cs_p4(b, S, x), cs_p4(b, O, x)) / csp.hrange;
             if (x == cmv) s += csp.ocm;
+            if (csp.oc) s += cs_oc(x);
             pk->key[k++] = cs_key(s, x);
         }
         pk->n = k;
@@ -836,6 +864,87 @@ static inline int cs_hbonus(double d) {
 }
 static inline void cs_hupd(int16_t *h, int b) { *h = (int16_t)(*h + b - *h * (b < 0 ? -b : b) / csp.hrange); }
 
+// 履歴の点 (−hrange〜hrange)。rh なら後ろの順番での成績
+static inline int cs_hval(int S, int x, int ps, int po) {
+    if (!csp.rh) return cs.hist[S][x];
+    float all = cs.rhC[S] / (cs.rhN[S] + 1e-6f), k = 64;     // k = 全体の割合を信じる重み
+    float r = (cs.rhc[S][x] + k * all) / (cs.rhn[S][x] + k) - all;
+    if (csp.rs) r = (cs.rhc[S][x] - cs.rhe[S][x]) / (cs.rhn[S][x] + k);
+    if (csp.rp) r = (cs.rpd[S][x][(ps & 15) << 4 | (po & 15)] + csp.rp * r) / (cs.rpn[S][x][(ps & 15) << 4 | (po & 15)] + csp.rp);
+    r = csp.hrange * r / (r > 0 ? 1.0001f - all : all + 1e-4f);
+    return r > csp.hrange ? csp.hrange : r < -csp.hrange ? -csp.hrange : (int)r;
+}
+static void cs_rh_record(const Board *b, int S, int O, const int16_t *tried, int n, float w) {
+    float all = (cs.rhC[S] + 1) / (cs.rhN[S] + 4);
+    int top = 0, sc[CS_MAXMV];
+    if (csp.rs & 2)
+        for (int i = 0; i < n; i++) { sc[i] = cs_table_score(b, S, O, tried[i]); if (!i || sc[i] > top) top = sc[i]; }
+    for (int i = 1; i < n; i++) {
+        int x = tried[i], bin = 0;
+        float hit = i == n - 1 ? w : 0, e = all;
+        if (csp.rs) {
+            if (csp.rs & 1) bin = i < 4 ? i - 1 : i < 6 ? 3 : i < 10 ? 4 : i < 16 ? 5 : 6;
+            if (csp.rs & 2) { int g = top - sc[i]; bin |= (g < 4 ? 0 : g < 8 ? 1 : g < 16 ? 2 : g < 32 ? 3 : g < 48 ? 4 : g < 64 ? 5 : g < 96 ? 6 : 7) << 3; }
+            e = (cs.rsC[bin] + 64 * all) / (cs.rsN[bin] + 64);
+            cs.rsC[bin] += hit, cs.rsN[bin] += w;
+            cs.rhe[S][x] += w * e;
+        }
+        cs.rhn[S][x] += w, cs.rhc[S][x] += hit;
+        if (csp.rp) {
+            int q = (cs_p4(b, S, x) & 15) << 4 | (cs_p4(b, O, x) & 15);
+            cs.rpd[S][x][q] += hit - w * e, cs.rpn[S][x][q] += w;
+        }
+    }
+    cs.rhN[S] += w * (n - 1), cs.rhC[S] += w;
+}
+
+// ---------------------------------------------------------------- 占めた升の値打ち (案 OC)
+
+static void cs_oc_leaf(const Board *b, int S, int v) {
+    if (cs.ocTick++ & 3) return;    // 葉の 4 つに 1 つ
+    float e = (float)(S == BLACK ? v : -v);
+    cs.ocS += e, cs.ocQ += e * e, cs.ocN += 1;
+    for (int i = cs.rootn; i < b->nmoves; i++) {
+        int q = b->moves[i], c = b->cell[q];
+        cs.ocs[c][q] += e, cs.ocn[c][q] += 1;
+    }
+}
+static int cs_oc(int x) {
+    if (cs.ocN < 256) return 0;
+    float g = cs.ocS / cs.ocN, var = cs.ocQ / cs.ocN - g * g + 1, sd = CS_EV_MAX, k = 256;
+    for (int i = 0; i < 12; i++) sd = (sd + var / sd) / 2;   // 平方根 (libm を使わない)
+    float z = ((cs.ocs[BLACK][x] + k * g) / (cs.ocn[BLACK][x] + k) - (cs.ocs[WHITE][x] + k * g) / (cs.ocn[WHITE][x] + k)) / sd;
+    return (int)(csp.oc * (z > 1 ? 1 : z < -1 ? -1 : z));
+}
+
+// ---------------------------------------------------------------- 反証の筋 (案 CF)
+
+#define CS_LINES (csp.cf | csp.la | csp.df)
+static inline void cs_line_set(CsLine *a, int m, const CsLine *k) {
+    CsLine t;
+    t.n = 1, t.m[0] = (int16_t)m;
+    for (int i = 0; i < k->n && t.n < CS_LINE; i++) t.m[t.n++] = k->m[i];
+    *a = t;
+}
+// 履歴に筋の手を貸す: k 番目の手から 1 つおき (同じ側) に、b の pct% ずつ減らして足す
+static void cs_line_credit(int S, const CsLine *a, int k, int b, int pct) {
+    double f = pct / 100.0;
+    for (int i = k; i < a->n; i += 2, f *= pct / 100.0) {
+        int w = (int)(b * f);
+        if (w < 1) break;
+        cs_hupd(&cs.hist[S][a->m[i]], w);
+        if (csp.rh) {
+            float u = (float)w / csp.hb_a;
+            cs.rhc[S][a->m[i]] += u, cs.rhn[S][a->m[i]] += u, cs.rhC[S] += u, cs.rhN[S] += u;
+        }
+    }
+}
+static inline int cs_line_has(const CsLine *a, int x) {
+    for (int i = 0; i < a->n; i++)
+        if (a->m[i] == x) return 1;
+    return 0;
+}
+
 // ---------------------------------------------------------------- 読み筋
 
 static inline void cs_pv_update(int ply, int m) {
@@ -867,6 +976,7 @@ static int cs_vcf_def(int alpha, int beta, double d, int ply, int pvNode) {
     check_time(c);
     if (c->stop) return 0;
     if (ply > cs.seldepth) cs.seldepth = ply;
+    cs.line[ply].n = 0;
     if (!b->p4cnt[A][P4_FIVE]) return cs_eval(b);
     if (b->nmoves >= b->size * b->size) return 0;
     if (ply >= CS_MAXPLY) return cs_eval(b);
@@ -880,6 +990,7 @@ static int cs_vcf_def(int alpha, int beta, double d, int ply, int pvNode) {
     int v = -cs_vcf_atk(-beta, -alpha, d, ply + 1, pvNode);
     cs_undo_move(b);
     if (c->stop) return 0;
+    if (CS_LINES) cs_line_set(&cs.line[ply], q, &cs.line[ply + 1]);
     if (pvNode) cs_pv_update(ply, q);
     return v;
 }
@@ -894,6 +1005,7 @@ static int cs_vcf_atk(int alpha, int beta, double d, int ply, int pvNode) {
     check_time(c);
     if (c->stop) return 0;
     if (ply > cs.seldepth) cs.seldepth = ply;
+    cs.line[ply].n = 0;
     if (b->nmoves >= b->size * b->size) return 0;
     if (ply >= CS_MAXPLY) return cs_eval(b);
     int qv = cs_quick(b, ply, beta);
@@ -917,6 +1029,7 @@ static int cs_vcf_atk(int alpha, int beta, double d, int ply, int pvNode) {
     } else {
         se = best = cs_eval(b);
     }
+    if (csp.oc && d == 0) cs_oc_leaf(b, board_side(b), se);
     if (best >= beta) {
         if (!hit) cs_tt_store(b->hash, best, se, CS_B_LOWER, -1, CS_DEPTH_EVAL, ply);
         return best;
@@ -939,6 +1052,7 @@ static int cs_vcf_atk(int alpha, int beta, double d, int ply, int pvNode) {
         if (c->stop) return 0;
         if (v > best) {
             best = v;
+            if (CS_LINES) cs_line_set(&cs.line[ply], m, &cs.line[ply + 1]);
             if (v > alpha) {
                 bestMove = m;
                 if (pvNode) cs_pv_update(ply, m);
@@ -979,6 +1093,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
     if (c->stop) return 0;
     if (ply > cs.seldepth) cs.seldepth = ply;
     int S = board_side(b), O = opp_color(S);
+    cs.line[ply].n = 0;
     if (!rootNode) {
         if (b->nmoves >= b->size * b->size) return 0;
         if (ply >= CS_MAXPLY) return cs_eval(b);
@@ -998,7 +1113,10 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
     CsTTE e;
     int tthit = cs_tt_probe(b->hash, ply, &e);
     int ttValue = e.value, ttMove = rootNode && cs.rootDone ? cs.root[0].pos : e.move;
-    if (!pvNode && tthit && e.depth >= d && ttValue != CS_NONE && (e.bound & (ttValue >= beta ? CS_B_LOWER : CS_B_UPPER))) return ttValue;
+    if (!pvNode && tthit && e.depth >= d && ttValue != CS_NONE && (e.bound & (ttValue >= beta ? CS_B_LOWER : CS_B_UPPER))) {
+        if (e.move >= 0) cs.line[ply].n = 1, cs.line[ply].m[0] = (int16_t)e.move;
+        return ttValue;
+    }
 
     // §3.3 静的評価 (T4 の節点は評価がない)
     ss->staticEval = CS_NONE;
@@ -1026,21 +1144,33 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
     double lnd = doLmr ? ln_(d) : 0;
 
     if (cs_stat_on) st[1]++;
-    int n = 0, bestMove = -1, bestValue = -CS_INF, m;
+    int n = 0, skipped = 0, bestMove = -1, bestValue = -CS_INF, m;
     int16_t tried[CS_MAXMV];    // 読んだ手 (最後が今の手)
+    CsLine mine, ref;           // この節点の筋、最初に読んだ手を負かした筋
+    mine.n = ref.n = 0;
     if (rootNode) memset(cs.tried, 0, sizeof cs.tried);
     while ((m = rootNode ? cs_next_root(&pk, b) : cs_next(&pk, b)) >= 0) {
-        if (n >= lim && bestValue > -SCORE_WIN_MIN) break;   // この手から後ろを全部捨てる
+        int inl = 0;
+        if (n >= lim && bestValue > -SCORE_WIN_MIN) {   // この手から後ろを全部捨てる (cf のビット 2: 筋の升の手だけは順番を割り引いて数える)
+            if (!(csp.cf & 2) || !ref.n || (n + skipped + 1) * 10 / csp.cf_div >= lim) break;
+            if (!cs_line_has(&ref, m)) { skipped++; continue; }
+        }
         tried[n++] = (int16_t)m;
         ss->move = m;
         ss->p4[BLACK] = (int8_t)cs_p4(b, BLACK, m);
         ss->p4[WHITE] = (int8_t)cs_p4(b, WHITE, m);
         double r = 0;
         if (doLmr && n >= 2 + rootNode) {   // §5.3 削り
-            r = (csp.lmr_a + csp.lmr_b * lnd * cs_lnn[n]) / 100.0;
+            int k = n + skipped;
+            if (csp.cf && ref.n) {
+                inl = cs_line_has(&ref, m);
+                if (inl) { k = k * 10 / csp.cf_div; if (k < 2) k = 2; }
+                else if ((csp.cf & 4) && ss->p4[S] < csp.r_wkg) { k = k * csp.cf_mul / 10; if (k >= CS_MAXMV) k = CS_MAXMV - 1; }
+            }
+            r = (csp.lmr_a + csp.lmr_b * lnd * cs_lnn[k]) / 100.0;
             if (!t4 && ss->p4[S] < csp.r_wkg) r += csp.r_weak / 100.0;
             if (pvNode) r -= csp.r_pv / 100.0;
-            r -= (double)cs.hist[S][m] / csp.r_hist;
+            r -= (double)cs_hval(S, m, ss->p4[S], ss->p4[O]) / csp.r_hist;
             if (r > d - 1) r = d - 1;
             if (r < 0) r = 0;
         }
@@ -1070,9 +1200,11 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
                 rm->pvlen = k + 1;
             } else rm->score = CS_NONE;
         }
+        if (csp.cf && n == 1 && v <= alpha) ref = cs.line[ply + 1];
         // §6.1 最善の更新
         if (v > bestValue) {
             bestValue = v;
+            if (CS_LINES) cs_line_set(&mine, m, &cs.line[ply + 1]);
             if (v > alpha) {
                 bestMove = m;
                 if (pvNode) cs_pv_update(ply, m);
@@ -1083,6 +1215,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
     }
 
     // §3.6 回し終わった後
+    if (CS_LINES) cs.line[ply] = mine;
     if (n == 0) {
         bestValue = t5 ? cs_mated_in(ply + 2) : cs_mated_in(ply + 4);
         if (rootNode)
@@ -1092,9 +1225,12 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         int bonus = cs_hbonus(d);
         for (int i = 0; i < n - 1; i++) cs_hupd(&cs.hist[S][tried[i]], -bonus);
         cs_hupd(&cs.hist[S][bestMove], bonus);
+        if (csp.rh && n > 1) cs_rh_record(b, S, O, tried, n, (float)d);
+        if (csp.la) cs_line_credit(S, &mine, 2, bonus, csp.la);
         if (prevMove >= 0) cs.cm[O][prevMove] = (int16_t)bestMove;
         if (cs_stat_on) st[3]++, st[4] += n == 1;
     }
+    else if (csp.df && bestMove < 0 && !t4) cs_line_credit(S, &mine, 1, cs_hbonus(d), csp.df);
     int bound = bestValue >= beta ? CS_B_LOWER : pvNode && bestMove >= 0 ? CS_B_EXACT : CS_B_UPPER;
     cs_tt_store(b->hash, bestValue, ss->staticEval, bound, bestMove, cs_floor(d), ply);
     return bestValue;
@@ -1167,6 +1303,9 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     memset(cs_st, 0, sizeof cs_st);
     memset(cs_st_vcf, 0, sizeof cs_st_vcf);
     memset(cs.hist, 0, sizeof cs.hist);
+    memset(cs.ocs, 0, sizeof cs.ocs), memset(cs.ocn, 0, sizeof cs.ocn), cs.ocS = cs.ocQ = cs.ocN = 0, cs.ocTick = 0, cs.rootn = b->nmoves;
+    memset(cs.rhe, 0, sizeof cs.rhe), memset(cs.rsC, 0, sizeof cs.rsC), memset(cs.rsN, 0, sizeof cs.rsN), memset(cs.rpd, 0, sizeof cs.rpd), memset(cs.rpn, 0, sizeof cs.rpn);
+    memset(cs.rhc, 0, sizeof cs.rhc), memset(cs.rhn, 0, sizeof cs.rhn), memset(cs.rhC, 0, sizeof cs.rhC), memset(cs.rhN, 0, sizeof cs.rhN);
     memset(cs.cm, -1, sizeof cs.cm);
     cs_cnt_rebuild(b);
     cs.seldepth = 0;
