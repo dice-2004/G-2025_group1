@@ -1,0 +1,37 @@
+# G2 の自動検査。claude/dev に入れるための必須の検査 (チェック名 g2-check)。説明は engine/ci/README.md
+#  - 必須にするので、paths などの条件で飛ばさない (飛ばすと、文書だけの PR が結果待ちのまま入らなくなる)
+#  - ジョブ名 g2-check を変えるときは、GitHub のルールセット protect-claude-dev も同時に直す
+name: G2 CI
+
+on:
+  pull_request:
+  push:
+    branches: [claude/dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g2-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  g2-check:
+    name: g2-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: ビルド
+        id: build
+        run: make -C engine -j4 all
+      # 1 つ落ちても残りの検査を続け、結果を全部出す
+      - name: 既存のテスト (make test)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make -C engine test
+      - name: 既定の探索の木が変わっていないか (make tree-check)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make -C engine tree-check
+      - name: アルゴリズム特化の決まり (make rules-check)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make -C engine rules-check
