@@ -30,11 +30,8 @@ static void plan_time(const Board *b, const ThinkLimits *lim, SearchLimits *sl) 
     sl->soft_ms = hard * search_soft_pct_at(b->nmoves) / 100;
 }
 
-static int sl0;
 int think_move(Board *b, const ThinkLimits *lim) {
     int bm;
-    FILE *wf = fopen("weights.txt", "r");
-    if (wf) { int w; if (fscanf(wf, "%d", &w) == 1) sl0 = w; fclose(wf); }
     if (book_probe(b, &bm)) {
         if (lim->verbose) fprintf(stderr, "move %d,%d (book)\n", pos_x(bm), pos_y(bm));
         return bm;
