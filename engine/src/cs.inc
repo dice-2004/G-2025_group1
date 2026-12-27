@@ -33,6 +33,7 @@ static struct {
     int cf, cf_div, cf_mul;
     // 後ろの順番での成績 (案 RH、既定は 0): 並べ方と削りの履歴を、2 番目以降で読んで切れた割合 (全体との差) に置き換える
     int rh;
+    int rk;       // 案 RK: 攻めの手 (三以上) と静かな手を分けて数える (1)。攻めの手で切れた節点では、静かな手の外れを数えない (2)
     int rs, rp;   // 案 RS: 期待との差で数える (1 = 順番、2 = 静的な点の開き)。案 RP: 形ごとに数える (値 = 升の成績を信じる重み)
     // 筋から履歴へ (16.145 3 巡目、既定は 0、%): la = 節点を切った筋で同じ側が後から打つ手に、手順ごとに la% ずつ減らして加点する。
     // df = 全部の手が負けた節点で、相手の筋の升を負けた側の履歴に、df% から同じように減らして加点する
@@ -51,7 +52,7 @@ static struct {
     .ocm = 30, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
     .ext5 = 100,
-    .cf = 0, .cf_div = 25, .cf_mul = 13, .rh = 0, .rs = 0, .rp = 0, .la = 0, .df = 0, .oc = 0,
+    .cf = 0, .cf_div = 25, .cf_mul = 13, .rh = 0, .rk = 0, .rs = 0, .rp = 0, .la = 0, .df = 0, .oc = 0,
     .stop_it = 1, .max_depth = 99,
 };
 
@@ -71,7 +72,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(hb_a); CSP(hb_max); CSP(hrange); CSP(ohist);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5);
-    CSP(cf); CSP(cf_div); CSP(cf_mul); CSP(rh); CSP(rs); CSP(rp); CSP(la); CSP(df); CSP(oc);
+    CSP(cf); CSP(cf_div); CSP(cf_mul); CSP(rh); CSP(rk); CSP(rs); CSP(rp); CSP(la); CSP(df); CSP(oc);
     CSP(stop_it); CSP(max_depth);
     else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
     else return 0;
@@ -268,7 +269,7 @@ static struct {
     int rootDone;           // 1 回以上の反復を終えた (根の置換表の手に、いま並んでいる根の手の先頭を使う)
     int seldepth;
     CsLine line[CS_MAXPLY + 12];    // [根からの手数] その節点の値を決めた筋 (案 CF)
-    float rhc[3][NCELL], rhn[3][NCELL], rhC[3], rhN[3], rhe[3][NCELL], rsC[64], rsN[64], rpd[3][NCELL][256], rpn[3][NCELL][256];     // 案 RH: 2 番目以降で読んで切れた重み・読んだ重み (升ごと、全体)
+    float rhc[3][NCELL], rhn[3][NCELL], rhC[3], rhN[3], rkc[2][3][NCELL], rkn[2][3][NCELL], rkC[2][3], rkN[2][3], rhe[3][NCELL], rsC[64], rsN[64], rpd[3][NCELL][256], rpn[3][NCELL][256];     // 案 RH: 2 番目以降で読んで切れた重み・読んだ重み (升ごと、全体)
     float ocs[3][NCELL], ocn[3][NCELL], ocS, ocQ, ocN;      // 案 OC: 葉の評価 (黒から見た値) の和と数 (占めた色と升ごと、全体。ocQ は 2 乗の和)
     unsigned ocTick;
     int rootn;              // 根の石の数
@@ -868,6 +869,12 @@ static inline void cs_hupd(int16_t *h, int b) { *h = (int16_t)(*h + b - *h * (b 
 static inline int cs_hval(int S, int x, int ps, int po) {
     if (!csp.rh) return cs.hist[S][x];
     float all = cs.rhC[S] / (cs.rhN[S] + 1e-6f), k = 64;     // k = 全体の割合を信じる重み
+    if (csp.rk) {
+        int a = (csp.rk & 1) && ps >= P4_FLEX3;
+        all = cs.rkC[a][S] / (cs.rkN[a][S] + 1e-6f);
+        float r = (cs.rkc[a][S][x] + k * all) / (cs.rkn[a][S][x] + k) - all;
+        return (int)(csp.hrange * r / (r > 0 ? 1.0001f - all : all + 1e-4f));
+    }
     float r = (cs.rhc[S][x] + k * all) / (cs.rhn[S][x] + k) - all;
     if (csp.rs) r = (cs.rhc[S][x] - cs.rhe[S][x]) / (cs.rhn[S][x] + k);
     if (csp.rp) r = (cs.rpd[S][x][(ps & 15) << 4 | (po & 15)] + csp.rp * r) / (cs.rpn[S][x][(ps & 15) << 4 | (po & 15)] + csp.rp);
@@ -875,6 +882,16 @@ static inline int cs_hval(int S, int x, int ps, int po) {
     return r > csp.hrange ? csp.hrange : r < -csp.hrange ? -csp.hrange : (int)r;
 }
 static void cs_rh_record(const Board *b, int S, int O, const int16_t *tried, int n, float w) {
+    if (csp.rk) {
+        int best = cs_p4(b, S, tried[n - 1]) >= P4_FLEX3;
+        for (int i = 1; i < n; i++) {
+            int x = tried[i], q = cs_p4(b, S, x) >= P4_FLEX3, a = (csp.rk & 1) && q;
+            if ((csp.rk & 2) && best && !q) continue;
+            cs.rkn[a][S][x] += w, cs.rkN[a][S] += w;
+            if (i == n - 1) cs.rkc[a][S][x] += w, cs.rkC[a][S] += w;
+        }
+        return;
+    }
     float all = (cs.rhC[S] + 1) / (cs.rhN[S] + 4);
     int top = 0, sc[CS_MAXMV];
     if (csp.rs & 2)
@@ -1304,6 +1321,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     memset(cs_st_vcf, 0, sizeof cs_st_vcf);
     memset(cs.hist, 0, sizeof cs.hist);
     memset(cs.ocs, 0, sizeof cs.ocs), memset(cs.ocn, 0, sizeof cs.ocn), cs.ocS = cs.ocQ = cs.ocN = 0, cs.ocTick = 0, cs.rootn = b->nmoves;
+    memset(cs.rkc, 0, sizeof cs.rkc), memset(cs.rkn, 0, sizeof cs.rkn), memset(cs.rkC, 0, sizeof cs.rkC), memset(cs.rkN, 0, sizeof cs.rkN);
     memset(cs.rhe, 0, sizeof cs.rhe), memset(cs.rsC, 0, sizeof cs.rsC), memset(cs.rsN, 0, sizeof cs.rsN), memset(cs.rpd, 0, sizeof cs.rpd), memset(cs.rpn, 0, sizeof cs.rpn);
     memset(cs.rhc, 0, sizeof cs.rhc), memset(cs.rhn, 0, sizeof cs.rhn), memset(cs.rhC, 0, sizeof cs.rhC), memset(cs.rhN, 0, sizeof cs.rhN);
     memset(cs.cm, -1, sizeof cs.cm);
