@@ -1,0 +1,13 @@
+局 704 升 44 平均得点 52.1%
+EV         +7 Elo (SE  28, z +0.3)
+RT         +0 Elo (SE  22, z +0.0)
+OD        -46 Elo (SE  27, z -1.7)
+LF        +29 Elo (SE  25, z +1.2)
+E5        -24 Elo (SE  30, z -0.8)
+CC        -22 Elo (SE  36, z -0.6)
+和        -55 Elo (SE  72)
+1 位 OD と 2 位 E5 の差 22 (SE 39)
+組 EV×CC   +70 (SE  27, z +2.6)
+組 RT×LF   +61 (SE  33, z +1.9)
+組 OD×CC   +61 (SE  33, z +1.9)
+組 LF×E5   +70 (SE  27, z +2.6)

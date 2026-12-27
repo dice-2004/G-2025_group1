@@ -1,0 +1,3 @@
+{"about": "THINKING_LOG 16.144 の 2 段目: 「残り」(RS) を 5 つに分ける 2^(6-2) 要因計画 (分解能 IV、16 組)。外した部品は全部の組で外したまま (--engine に p_cs_off=114912)。on = 決め直し版の形。EV = 評価の単位と混ぜ方、RT = 根の窓と止め方、OD = 並べ方と履歴、LF = 葉の差、E5 = 相手の五の延長、CC = C1〜C3 をまとめて",
+ "factors": [{"name": "EV", "on": {"p_cs_or16": "1"}}, {"name": "RT", "on": {"p_cs_or32": "1"}}, {"name": "OD", "on": {"p_cs_or64": "1"}}, {"name": "LF", "on": {"p_cs_or128": "1"}}, {"name": "E5", "on": {"p_cs_or256": "1"}}, {"name": "CC", "on": {"p_cs_or7": "1"}}],
+ "generators": {"E5": ["EV", "RT", "OD"], "CC": ["RT", "OD", "LF"]}, "reps": 1, "seed": 146}

@@ -1,0 +1,12 @@
+局 704 升 44 平均得点 57.4%
+PT        +26 Elo (SE  35, z +0.7)
+LM        -51 Elo (SE  31, z -1.7)
+WD        +72 Elo (SE  30, z +2.4)
+CT         -5 Elo (SE  29, z -0.2)
+RS       -117 Elo (SE  29, z -4.0)
+和        -76 Elo (SE  57)
+1 位 RS と 2 位 LM の差 66 (SE 45)
+組 PT×RS   +82 (SE  36, z +2.3)
+組 LM×WD   +56 (SE  26, z +2.1)
+組 WD×RS   +55 (SE  30, z +1.8)
+組 CT×RS   -46 (SE  30, z -1.6)
