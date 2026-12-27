@@ -1,0 +1,3 @@
+{"about": "THINKING_LOG 16.144 の 3 段目: 250 万ノードで、部品を外したまま 5 つに分ける 2^(5-1) 要因計画 (分解能 V、16 組)。on = 決め直し版の形。LM = C1 削り、WD = C2 手数の枝刈りと形のない手、CT = C3 見切り、OD = 並べ方と履歴、R4 = 残りの 4 つ (評価の単位・根・葉の差・相手の五の延長)。全部 on = 決め直し版。--engine に p_cs_off=114912",
+ "factors": [{"name": "LM", "on": {"p_cs_or1": "1"}}, {"name": "WD", "on": {"p_cs_or2": "1"}}, {"name": "CT", "on": {"p_cs_or4": "1"}}, {"name": "OD", "on": {"p_cs_or64": "1"}}, {"name": "R4", "on": {"p_cs_or432": "1"}}],
+ "generators": {"R4": ["LM", "WD", "CT", "OD"]}, "reps": 1, "seed": 147}
