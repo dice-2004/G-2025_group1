@@ -276,7 +276,7 @@ static struct {
     int seldepth;
     CsLine line[CS_MAXPLY + 12];    // [根からの手数] その節点の値を決めた筋 (案 CF)
     float rhA[3], snM[2][36], rrn[8][256], rrh[8][256], rrN[8], rrH[8], rhC[3], rhN[3], rkc[2][3][NCELL], rkn[2][3][NCELL], rkC[2][3], rkN[2][3], rhe[3][NCELL], rsC[64], rsN[64];
-    struct { float d, n; } rh2[3][NCELL], rp2[3][NCELL][256], rq2[2][3][16][256];   // 案 RP: 期待との差の重み・読んだ重み (形ごと)     // 案 RH: 2 番目以降で読んで切れた重み・読んだ重み (升ごと、全体)
+    struct { float d, n; } rh2[3][NCELL], rp2[3][256][NCELL], rq2[2][3][16][256];   // 案 RP: 期待との差の重み・読んだ重み (形ごと)     // 案 RH: 2 番目以降で読んで切れた重み・読んだ重み (升ごと、全体)
     float ocs[3][NCELL], ocn[3][NCELL], ocS, ocQ, ocN;      // 案 OC: 葉の評価 (黒から見た値) の和と数 (占めた色と升ごと、全体。ocQ は 2 乗の和)
     unsigned ocTick;
     int rootn;              // 根の石の数
@@ -709,6 +709,7 @@ enum { CS_ST_T5, CS_ST_F4, CS_ST_43, CS_ST_NORMAL };
 
 static inline int cs_hval(int S, int x, int ps, int po);
 static int cs_oc(int x);
+static void cs_hval_all(const Board *b, int S, int O, const int *list, int n, int *out);
 
 typedef struct {
     int stage;      // CS_ST_*
@@ -772,12 +773,13 @@ static void cs_pick_gen(CsPicker *pk, Board *b) {
             for (int i = 0; i < nc; i++)
                 if (cs_fourish(b, S, cand[i])) list[n++] = cand[i];
         }
-        int k = 0;
+        int k = 0, hs[CS_MAXMV];
+        if (hist) cs_hval_all(b, S, O, list, n, hs);
         for (int i = 0; i < n; i++) {
             int x = list[i];
             if (x == pk->tt) continue;
             int s = cs_table_score(b, S, O, x);
-            if (hist) s += csp.ohist * cs_hval(S, x, cs_p4(b, S, x), cs_p4(b, O, x)) / csp.hrange;
+            if (hist) s += hs[i];
             if (x == cmv) s += csp.ocm;
             if (csp.oc) s += cs_oc(x);
             pk->key[k++] = cs_key(s, x);
@@ -897,7 +899,7 @@ static float cs_rq_val(const Board *b, int S, int x, int q) {
 }
 static inline float cs_rp_rate(int S, int x, int q, float all) {
     float r = (cs.rh2[S][x].d + 64 * all) / (cs.rh2[S][x].n + 64) - all;
-    return csp.rp ? (cs.rp2[S][x][q].d + csp.rp * r) / (cs.rp2[S][x][q].n + csp.rp) : r;
+    return csp.rp ? (cs.rp2[S][q][x].d + csp.rp * r) / (cs.rp2[S][q][x].n + csp.rp) : r;
 }
 static inline int cs_hval(int S, int x, int ps, int po) {
     if (!csp.rh) return cs.hist[S][x];
@@ -910,10 +912,40 @@ static inline int cs_hval(int S, int x, int ps, int po) {
     }
     float r = (cs.rh2[S][x].d + k * all) / (cs.rh2[S][x].n + k) - all;
     if (csp.rs) r = (cs.rh2[S][x].d - cs.rhe[S][x]) / (cs.rh2[S][x].n + k);
-    if (csp.rp) r = (cs.rp2[S][x][(ps & 15) << 4 | (po & 15)].d + csp.rp * r) / (cs.rp2[S][x][(ps & 15) << 4 | (po & 15)].n + csp.rp);
+    if (csp.rp) r = (cs.rp2[S][(ps & 15) << 4 | (po & 15)][x].d + csp.rp * r) / (cs.rp2[S][(ps & 15) << 4 | (po & 15)][x].n + csp.rp);
     if (csp.rq) r += cs_rq_val(cs.b, S, x, (ps & 15) << 4 | (po & 15));
     r = csp.hrange * r / (r > 0 ? 1.0001f - all : all + 1e-4f);
     return r > csp.hrange ? csp.hrange : r < -csp.hrange ? -csp.hrange : (int)r;
+}
+// 並べ方の履歴の点 (ohist·h / hrange) を候補の全部についてまとめて求める。値は cs_hval を 1 手ずつ呼ぶのと同じ
+static void cs_hval_all(const Board *b, int S, int O, const int *list, int n, int *out) {
+    if (!csp.rh || csp.rk || csp.rs || csp.rq) {
+        for (int i = 0; i < n; i++) out[i] = cs_hval(S, list[i], cs_p4(b, S, list[i]), cs_p4(b, O, list[i]));
+    } else {
+        float d0[CS_MAXMV], n0[CS_MAXMV], d1[CS_MAXMV], n1[CS_MAXMV];
+        const float all = cs.rhA[S], up = 1.0001f - all, dn = all + 1e-4f, k = 64, rp = csp.rp, hr = csp.hrange;
+        for (int i = 0; i < n; i++) {
+            int x = list[i];
+            d0[i] = cs.rh2[S][x].d, n0[i] = cs.rh2[S][x].n;
+            if (csp.rp) {
+                int q = (cs_p4(b, S, x) & 15) << 4 | (cs_p4(b, O, x) & 15);
+                d1[i] = cs.rp2[S][q][x].d, n1[i] = cs.rp2[S][q][x].n;
+            }
+        }
+        for (int i = 0; i < n; i++) d0[i] = (d0[i] + k * all) / (n0[i] + k) - all;
+        if (csp.rp)
+            for (int i = 0; i < n; i++) d0[i] = (d1[i] + rp * d0[i]) / (n1[i] + rp);
+        for (int i = 0; i < n; i++) {
+            float r = hr * d0[i] / (d0[i] > 0 ? up : dn);
+            r = r > hr ? hr : r;
+            r = r < -hr ? -hr : r;
+            out[i] = (int)r;
+        }
+    }
+    if (csp.hrange == 8192)
+        for (int i = 0; i < n; i++) out[i] = csp.ohist * out[i] / 8192;
+    else
+        for (int i = 0; i < n; i++) out[i] = csp.ohist * out[i] / csp.hrange;
 }
 static void cs_rh_record(const Board *b, int S, int O, const int16_t *tried, int n, float w) {
     if (csp.rk) {
@@ -952,7 +984,7 @@ static void cs_rh_record(const Board *b, int S, int O, const int16_t *tried, int
         cs.rh2[S][x].n += w, cs.rh2[S][x].d += hit;
         if (csp.rp) {
             int q = (cs_p4(b, S, x) & 15) << 4 | (cs_p4(b, O, x) & 15);
-            cs.rp2[S][x][q].d += hit - w * e, cs.rp2[S][x][q].n += w;
+            cs.rp2[S][q][x].d += hit - w * e, cs.rp2[S][q][x].n += w;
         }
     }
     cs.rhN[S] += w * (n - 1), cs.rhC[S] += w;
