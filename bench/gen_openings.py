@@ -81,25 +81,34 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--verify-nodes", type=int, default=0,
                     help=">0 なら残した候補をこのノード数でも評価し、両方で閾値以内のものだけ残す")
+    ap.add_argument("--pre-nodes", type=int, default=0, help=">0 なら先にこのノード数で評価し、--pre-threshold を超える候補を捨てる (速くするため)")
+    ap.add_argument("--pre-threshold", type=int, default=150)
+    ap.add_argument("--exclude", nargs="*", default=[], help="この開局ファイルのどれかと (盤の対称も含めて) 同じ開局を除く")
     ap.add_argument("--jobs", type=int, default=1, help="並列に評価するエンジン数")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
     eng = match.resolve_engine(args.engine, match.load_registry())
+    used = set()
+    for path in args.exclude:
+        for line in open(path):
+            pts = line.split("#")[0].split()
+            if pts:
+                used.add(sym_key([tuple(int(v) for v in p.split(",")) for p in pts]))
     found = []
     tried = 0
-    seed = args.seed
+    stages = ([(args.pre_nodes, args.pre_threshold)] if args.pre_nodes > 0 else []) + [(args.nodes, args.threshold)]
+    if args.verify_nodes > 0:
+        stages.append((args.verify_nodes, args.threshold))
 
-    def candidates(k):
-        nonlocal tried, seed
-        out = []
-        while len(out) < k:
-            nm = args.moves[tried % len(args.moves)]
+    def candidates():
+        seed = args.seed
+        while True:
+            nm = args.moves[(seed - args.seed) % len(args.moves)]
             cand = match.random_openings(1, nm, seed, args.radius)[0]
             seed += 1
-            tried += 1
             # 開局途中で終局や禁じ手が無いこと
-            ref = Referee(args.rule if args.rule != "renju" else "renju")
+            ref = Referee(args.rule)
             ok = True
             for i, (x, y) in enumerate(cand):
                 if args.rule == "renju" and i % 2 == 0 and renju_forbidden_reason(ref.board, x, y):
@@ -109,30 +118,32 @@ def main():
                 if done:
                     ok = False
                     break
-            if ok and sym_key(cand) not in {sym_key(c) for c, _ in found} | {sym_key(c) for c in out}:
-                out.append(cand)
-        return out
+            if ok and sym_key(cand) not in used:
+                used.add(sym_key(cand))
+                yield cand
+
+    def judge(cand):
+        evs = []
+        for nodes, limit in stages:
+            ev = evaluate(eng, cand, args.rule, nodes)
+            evs.append(ev)
+            if ev is None or abs(ev) > limit:
+                return cand, evs, False
+        return cand, evs, True
 
     from multiprocessing.pool import ThreadPool
     pool = ThreadPool(max(1, args.jobs))
+    gen = candidates()
     while len(found) < args.count:
-        batch = candidates(max(1, args.jobs))
-        evs = pool.map(lambda c: evaluate(eng, c, args.rule, args.nodes), batch)
-        if args.verify_nodes > 0:
-            evs2 = pool.map(lambda ce: evaluate(eng, ce[0], args.rule, args.verify_nodes)
-                            if ce[1] is not None and abs(ce[1]) <= args.threshold else None,
-                            list(zip(batch, evs)))
-        else:
-            evs2 = evs
-        for cand, ev, ev2 in zip(batch, evs, evs2):
-            if ev is None or len(found) >= args.count:
-                continue
-            keep = abs(ev) <= args.threshold and ev2 is not None and abs(ev2) <= args.threshold
-            print("[%d tried, %d kept] %s eval(black)=%s/%s %s" % (
-                tried, len(found), " ".join("%d,%d" % m for m in cand), ev, ev2,
+        for cand, evs, keep in pool.imap(judge, [next(gen) for _ in range(16 * max(1, args.jobs))]):
+            tried += 1
+            if len(found) >= args.count:
+                break
+            print("[%d tried, %d kept] %s eval(black)=%s %s" % (
+                tried, len(found), " ".join("%d,%d" % m for m in cand), "/".join(str(e) for e in evs),
                 "keep" if keep else "skip"), flush=True)
             if keep:
-                found.append((cand, ev2 if args.verify_nodes > 0 else ev))
+                found.append((cand, evs[-1]))
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w") as f:
         f.write("# rule=%s, Rapfi(%s, %d nodes%s) で |黒視点Eval|<=%d の開局。1行1開局、黒から順に x,y\n" % (
