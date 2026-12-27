@@ -7,6 +7,7 @@
 ```bash
 make -C engine          # engine/build/pbrain-g2 (Gomocup エンジン), engine/build/g2-test
 make -C engine test     # 差分更新の自己検証 + Python レフェリーとの禁じ手照合
+make -C engine check    # PR の自動検査と同じもの (test + 既定の探索の木 + 決まり)。ci/README.md
 make g2class            # リポジトリ直下: 授業の枠組みに G2 を組み込んだ ./gomoku_g2
 python3 bench/match.py g2 legacy --rule renju    # 対局 (bench/README.md)
 ```
@@ -36,6 +37,7 @@ python3 bench/match.py g2 legacy --rule renju    # 対局 (bench/README.md)
 | `src/think.c/.h` | 持ち時間 (timeout_turn / time_left) から 1 手の上限と目安を決めて本探索を呼ぶ |
 | `src/gomocup.c` | Gomocup プロトコル (START/RESTART/INFO/BEGIN/TURN/BOARD/TAKEBACK/ABOUT/END) |
 | `src/class_entry.c` | 授業の `calcPutPos` 入口 |
+| `ci/` | PR の自動検査 (`g2-check`): 期待する探索の木、埋め込みの表の一覧、決まりの検査。説明は `ci/README.md` |
 | `tests/g2_test.c` | `selftest` (差分更新 = 作り直し の検証)、`forbid` (禁じ手の一覧出力)、`bench` (着手速度)、`speed` (固定深さの探索速度、`tests/speed_positions.txt`)、`features` (評価調整用の特徴量) |
 | `tests/tune_eval.py` | 評価の重みを棋譜の勝敗に合わせる (Texel 法)。`python3 engine/tests/tune_eval.py bench/results/*/games.jsonl` |
 | `tests/analyze.py` | 棋譜の局面をエンジンに考えさせて探索ログを見る |

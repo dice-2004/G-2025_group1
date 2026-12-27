@@ -55,7 +55,33 @@ test: all
 	$(BUILD)/g2-tss puzzles tests/puzzles/tactics.txt
 	python3 book/check_book.py
 
+# PR の自動検査 (.github/workflows/ci.yml) と同じもの。説明は ci/README.md
+check: test tree-check rules-check
+
+# 既定の探索の木 (手・点・深さ・ノード数) が ci/expected_tree.txt と同じか
+TREE_ENV = env -u G2_PARAMS -u G2_NODES -u G2_KEEPGAME
+tree-check: $(BUILD)/g2-test
+	@$(TREE_ENV) bash ../bench/speed/verify.sh $(BUILD)/g2-test $(BUILD)/tree.txt
+	@if diff ci/expected_tree.txt $(BUILD)/tree.txt > $(BUILD)/tree.diff; then \
+		echo "既定の探索の木は同じ"; grep '^total' $(BUILD)/tree.txt; \
+	else \
+		head -40 $(BUILD)/tree.diff; \
+		echo "既定の探索の木が変わった (< 期待値、> 今)。意図しない変更なら直す。意図した変更なら make -C engine tree-update で期待値を更新し、同じ PR に入れる"; \
+		exit 1; \
+	fi
+
+tree-update: $(BUILD)/g2-test
+	$(TREE_ENV) bash ../bench/speed/verify.sh $(BUILD)/g2-test ci/expected_tree.txt
+	@grep '^total' ci/expected_tree.txt
+
+# アルゴリズム特化の決まりのうち、機械で確かめられるもの
+rules-check: $(BUILD)/pbrain-g2 $(BUILD)/g2-test
+	python3 ci/check_rules.py --build $(BUILD)
+
+rules-update: $(BUILD)/pbrain-g2 $(BUILD)/g2-test
+	python3 ci/check_rules.py --build $(BUILD) --update
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: trace all test clean tstat
+.PHONY: trace all test clean tstat check tree-check tree-update rules-check rules-update
