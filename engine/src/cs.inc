@@ -874,10 +874,18 @@ static inline void cs_hupd(int16_t *h, int b) { *h = (int16_t)(*h + b - *h * (b 
 
 // 履歴の点 (−hrange〜hrange)。rh なら後ろの順番での成績
 // 升 x の、手 y からのずれの組 (対称をまとめて 14 通り、4 を超えて離れていれば 15)
-static inline int cs_rel(int x, int y) {
-    int dx = abs(x / STRIDE - y / STRIDE), dy = abs(x % STRIDE - y % STRIDE), a = dx > dy ? dx : dy, c = dx > dy ? dy : dx;
-    return a > 4 ? 15 : a * (a + 1) / 2 + c - 1;
+static uint8_t cs_relt[2 * NCELL];     // 番地の差で引く (行の長さが 30 あるので、4 以内のずれは差から 1 通りに決まる)
+static void cs_rel_init(void) {
+    for (int k = -NCELL + 1; k < NCELL; k++) {
+        int best = 15;
+        for (int dy = -4; dy <= 4; dy++) {
+            int dx = k - dy * STRIDE, a = abs(dx) > abs(dy) ? abs(dx) : abs(dy), c = abs(dx) > abs(dy) ? abs(dy) : abs(dx);
+            if (abs(dx) <= 4 && a) best = a * (a + 1) / 2 + c - 1;
+        }
+        cs_relt[k + NCELL] = (uint8_t)best;
+    }
 }
+static inline int cs_rel(int x, int y) { return cs_relt[x - y + NCELL]; }
 static float cs_rq_val(const Board *b, int S, int x, int q) {
     float r = 0;
     for (int i = 0; i < 2; i++)
@@ -1407,6 +1415,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     memset(cs_st, 0, sizeof cs_st);
     memset(cs_st_vcf, 0, sizeof cs_st_vcf);
     memset(cs.hist, 0, sizeof cs.hist);
+    if (csp.rq) cs_rel_init();
     for (int i = 0; i < 36; i++) cs.snM[0][i] = csp.fut_a, cs.snM[1][i] = csp.fut_b;
     memset(cs.rrn, 0, sizeof cs.rrn), memset(cs.rrh, 0, sizeof cs.rrh), memset(cs.rrN, 0, sizeof cs.rrN), memset(cs.rrH, 0, sizeof cs.rrH), cs.snTick = 0;
     memset(cs.ocs, 0, sizeof cs.ocs), memset(cs.ocn, 0, sizeof cs.ocn), cs.ocS = cs.ocQ = cs.ocN = 0, cs.ocTick = 0, cs.rootn = b->nmoves;
