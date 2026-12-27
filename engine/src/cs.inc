@@ -21,8 +21,8 @@ static struct {
     int fut_a, fut_b, fut_d;
     // 根の窓: 深さ asp_d から、半幅 asp_w、広げた半幅が asp_inf 以上なら無限
     int asp_d, asp_w, asp_inf;
-    // 履歴: b = min(hb_a·d, hb_max)、範囲 hrange、並べ方に ohist·h / hrange
-    int hb_a, hb_max, hrange, ohist;
+    // 履歴: b = min(hb_a·d + hb_q·d², hb_max)、範囲 hrange、並べ方に ohist·h / hrange
+    int hb_a, hb_q, hb_max, hrange, ohist;
     // 並べ方: 応手の加点、自分の側と相手の側の表の点の重み (重みを変えるときは ohist と ocm も比例して直す)
     int ocm, ow_s, ow_o;
     int ot[P_COUNT];   // 線の形ごとの点 (DEAD..F5、CORE_SPEC §4.4)
@@ -36,7 +36,7 @@ static struct {
     .lmr_a = 50, .lmr_b = 60, .r_weak = 50, .r_wkg = 5, .r_pv = 100, .r_hist = 8192,
     .fut_a = 500, .fut_b = 200, .fut_d = 5,
     .asp_d = 4, .asp_w = 400, .asp_inf = 3200,
-    .hb_a = 128, .hb_max = 1024, .hrange = 8192, .ohist = 60,
+    .hb_a = 128, .hb_q = 0, .hb_max = 1024, .hrange = 8192, .ohist = 60,
     .ocm = 30, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
     .ext5 = 100,
@@ -56,7 +56,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(lmr_a); CSP(lmr_b); CSP(r_weak); CSP(r_wkg); CSP(r_pv); CSP(r_hist);
     CSP(fut_a); CSP(fut_b); CSP(fut_d);
     CSP(asp_d); CSP(asp_w); CSP(asp_inf);
-    CSP(hb_a); CSP(hb_max); CSP(hrange); CSP(ohist);
+    CSP(hb_a); CSP(hb_q); CSP(hb_max); CSP(hrange); CSP(ohist);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5);
     CSP(stop_it); CSP(max_depth);
@@ -831,7 +831,7 @@ static int cs_next_root(CsPicker *pk, Board *b) {
 // ---------------------------------------------------------------- 履歴 (§6.2)
 
 static inline int cs_hbonus(double d) {
-    double v = csp.hb_a * d;
+    double v = csp.hb_a * d + csp.hb_q * d * d;
     return v < csp.hb_max ? (int)v : csp.hb_max;
 }
 static inline void cs_hupd(int16_t *h, int b) { *h = (int16_t)(*h + b - *h * (b < 0 ? -b : b) / csp.hrange); }
