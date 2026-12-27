@@ -15,12 +15,14 @@
 | pos/c44.txt、d44.txt | 足した対局の開局 (nnbal44・b44 と対称で重ならない 44 個と 38 個) |
 | reads/r4、r4b、r5.jsonl.gz | 100 万ノードの読み。r4 = 新しい 91 局面で 10 版、r4b = 前の 383 局面 (coefloss の 84 + r2 + r3)、r5 = 474 局面 (r4 の 91 + 383) で 15.92 の係数 (C2) と RP を足した版 |
 | reads/split_*.jsonl.gz | 落ちた部品の細分け。元の係数を含む診断用の版で読んだので、実行ファイルはリポジトリに無い |
-| games/*.jsonl.gz | 250 万ノードの対局。own の側が測る版、相手は既定の G2。nnbal44 と b44 の対照は ../own_deep_2026-12-27/v_base_* |
+| games/*.jsonl.gz | 250 万ノードの対局。own の側が測る版、相手は既定の G2。nnbal44 と b44 の対照は ../own_deep_2026-12-27/v_base_* と v_c2ab_*。c2r = 15.92 の係数 c2ab + RP |
 
 ```sh
 D=docs/benchmarks/invorder_2026-12-27; G=$D/games; O=docs/benchmarks/own_deep_2026-12-27
 # RP と own の差 (340 升): +0.091 SE 0.026
 python3 $D/pairg.py $G/rp_nn.jsonl.gz $O/v_base_nn_2500000.jsonl.gz $G/rp_b44.jsonl.gz $O/v_base_b44_2500000.jsonl.gz $G/rp_c44.jsonl.gz $G/own_c44.jsonl.gz $G/rp_d44.jsonl.gz $G/own_d44.jsonl.gz
+# c2ab + RP と c2ab の差 (340 升): +0.050 SE 0.023
+python3 $D/pairg.py $G/c2r_nn.jsonl.gz $O/v_c2ab_nn_2500000.jsonl.gz $G/c2r_b44.jsonl.gz $O/v_c2ab_b44_2500000.jsonl.gz $G/c2r_c44.jsonl.gz $G/c2ab_c44.jsonl.gz $G/c2r_d44.jsonl.gz $G/c2ab_d44.jsonl.gz
 python3 $D/readpairs.py $D/reads/r4.jsonl.gz $D/pos/r4_91.jsonl 1000000 1 own= RH= RP=     # 負けの証明の割合 (読み直さずに数える)
 python3 $D/splitsum.py                                                                     # 細分け
 ```
