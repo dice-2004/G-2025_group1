@@ -7,6 +7,7 @@ import sys, os, re, subprocess
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 G2 = os.environ.get('G2TEST', '/home/user/work/bin/g2t-me')
+# rs_rl は 15.89 で engine/ から消した。この道具は消す直前のコミット 289b171 の g2-test で動かす
 ME = 'vct_pct=0,ts_pct=0,rs_rl=1,rs_mcpf=1,rs_mcx=1'
 SETS = {'me': ME, 'def': 'vct_pct=0,ts_pct=0'}
 
