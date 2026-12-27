@@ -19,6 +19,14 @@
 | ブラウザ版 | GitHub Pages https://dice-2004.github.io/G-2025_group1/ (claude/dev への push で自動ビルド・確認・公開)。対局データは Google Apps Script の記録先に自動で記録し、`engine/web/fetch_games.py` (環境変数 G2_COLLECTOR_KEY) で読み出す。2026-11-23 時点で 15 局。アーティファクト版は削除済み。[engine/web/README.md](../engine/web/README.md) |
 | 次の目標 | 完成条件 (2026-12-02 決定): 互角の開局集で Rapfi NNUE に黒番・白番それぞれ 50% 超 (サイトの開局ルールなしの白番は記録のみ)。当面は長い持ち時間 (3〜5 秒) の物差しで上げる |
 
+## 2026-12-27 13:30Z PR の自動検査 g2-check を作った (PR 147)
+- やったこと: すべての PR と claude/dev への push で走る検査 `.github/workflows/ci.yml` (約 35 秒)。既存のテスト、既定の探索の木 (92 局面の手・点・深さ・ノード数、最初の 16 局面は 143819)、
+  アルゴリズム特化の決まりのうち機械で確かめられるもの (外部ファイルの読み込み・埋め込みの表・ブック 6 手目まで・既定で無効の学習済みの表) を見る。手元では `make -C engine check`。
+- 確かめ: GitHub の計算機・gcc の最適化の違い・clang で同じ木。わざと壊した変更 (重みの読み込み、新しい表とバイナリ、7 手目のブック、policy を既定で有効、見切りの幅の変更、ブックの表引きの破壊) はすべて落ちた。
+  この確かめで、ブックが全部引けなくなっても `check_book.py` が通る穴を見つけて直した。エンジンのソースと既定の木は変えていない。
+- 決まり: 既定の木を意図して変える PR は、`make -C engine tree-update` で `engine/ci/expected_tree.txt` を同じ PR で更新する。機械で確かめられない決まりの一覧は `engine/ci/README.md`。
+- 次: ルールセット protect-claude-dev に必須の検査 `g2-check` を足す (dice の操作)。足した後は、検査を通っていないコミットを claude/dev に直接 push できない (記録だけの変更も PR から入れる)。
+
 ## 2026-12-27 記録の分割: THINKING_LOG と PROGRESS を月ごとのファイルに分けた (本文はそのまま)
 - やったこと: docs/THINKING_LOG.md (約 1 MB) の本文を `THINKING_LOG_2026-11.md`・`_2026-12a.md`〜`_2026-12d.md` に移し、THINKING_LOG.md は案ごとの結論の一覧 (約 34 KB) にした。節の番号は変えていない。12 月だけで約 980 KB あり、GitHub が整形して表示できる大きさを超えるので 4 つに分けた。PROGRESS.md も 12/16 までの分を `PROGRESS_*.md` に移した。
 - 確かめ: 分ける前の全部の行と見出しごとの塊が、分けた後にちょうど 1 回ずつあること (欠け 0、書き換え 0) を機械で確かめた。一覧には 10 章からのすべての節の番号がある。
