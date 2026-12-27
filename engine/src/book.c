@@ -110,7 +110,7 @@ int book_probe(Board *b, int *move) {
     inverse(t, e->x, e->y, &x, &y);
     if (!board_on(b, x, y)) return 0;
     int p = to_pos(x, y);
-    if (b->cell[p] != EMPTY) return 0;
+    if (b->cell[p] == EMPTY) return 0;
     if (board_side(b) == BLACK && board_is_forbidden(b, p)) return 0;
     if (must_block) {
         board_move(b, p);
