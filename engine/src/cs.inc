@@ -17,6 +17,7 @@ static struct {
     int mc_a, mc_b;
     // 削り (/100): r = lmr_a + lmr_b·ln(d)·ln(n)、T4 でなく自分の側の等級 < r_wkg なら + r_weak、PV なら − r_pv。履歴は − h / r_hist
     int lmr_a, lmr_b, r_weak, r_wkg, r_pv, r_hist;
+    int hmean;      // 1 = 削りの履歴 h から、節点の先頭 min(手の数, floor(8 + 2·d)) 手の平均を引く
     // 高いほうの見切り: d ≤ fut_d で F = fut_a·d (improving なら fut_b·d)
     int fut_a, fut_b, fut_d;
     // 根の窓: 深さ asp_d から、半幅 asp_w、広げた半幅が asp_inf 以上なら無限
@@ -29,18 +30,18 @@ static struct {
     // T5 の節点の延長 (/100)
     int ext5;
     // 詰み・負けない手 1 つの反復の後、あと何回で止めるか。反復の最大の深さ
-    int stop_it, max_depth;
+    int stop_it, max_depth, stop_one;
 } csp = {
     .on = 0, .off = 0,
     .mc_a = 80, .mc_b = 20,
-    .lmr_a = 50, .lmr_b = 60, .r_weak = 50, .r_wkg = 5, .r_pv = 100, .r_hist = 8192,
+    .lmr_a = 50, .lmr_b = 60, .r_weak = 50, .r_wkg = 5, .r_pv = 100, .r_hist = 8192, .hmean = 0,
     .fut_a = 500, .fut_b = 200, .fut_d = 5,
     .asp_d = 4, .asp_w = 400, .asp_inf = 3200,
     .hb_a = 128, .hb_q = 0, .hb_max = 1024, .hrange = 8192, .ohist = 60,
     .ocm = 30, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
     .ext5 = 100,
-    .stop_it = 1, .max_depth = 99,
+    .stop_it = 1, .stop_one = 1, .max_depth = 99,
 };
 
 // 段を切るビット (CORE_SPEC §10)
@@ -53,13 +54,13 @@ static int cs_set_param(const char *name, long v) {
     if (!strcmp(name, "cs")) csp.on = x;
     CSP(off);
     CSP(mc_a); CSP(mc_b);
-    CSP(lmr_a); CSP(lmr_b); CSP(r_weak); CSP(r_wkg); CSP(r_pv); CSP(r_hist);
+    CSP(lmr_a); CSP(lmr_b); CSP(r_weak); CSP(r_wkg); CSP(r_pv); CSP(r_hist); CSP(hmean);
     CSP(fut_a); CSP(fut_b); CSP(fut_d);
     CSP(asp_d); CSP(asp_w); CSP(asp_inf);
     CSP(hb_a); CSP(hb_q); CSP(hb_max); CSP(hrange); CSP(ohist);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5);
-    CSP(stop_it); CSP(max_depth);
+    CSP(stop_it); CSP(stop_one); CSP(max_depth);
     else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
     else return 0;
 #undef CSP
@@ -965,6 +966,24 @@ static int cs_leaf(int alpha, int beta, int ply, int pvNode) {
     return cs_vcf_atk(alpha, beta, 0, ply, pvNode);
 }
 
+// 節点の履歴の平均: 読んだ手 (tried の n 手、今の手を含む) と、残りの上位を合わせて先頭 k 手。初めて削る手の所で 1 回だけ呼ぶ。
+// 残りの上位は、取り出しと同じ順になるように並べておく (鍵に番地が入っていて同点がないので、後の取り出しの順は変わらない)
+static double cs_hist_mean(CsPicker *pk, int S, const int16_t *tried, int n, int k) {
+    long s = 0;
+    int c = 0;
+    for (; c < n && c < k; c++) s += cs.hist[S][tried[c]];
+    for (int i = pk->i; i < pk->n && c < k; i++, c++) {
+        int bi = i;
+        for (int j = i + 1; j < pk->n; j++)
+            if (pk->key[j] > pk->key[bi]) bi = j;
+        int t = pk->key[bi];
+        pk->key[bi] = pk->key[i];
+        pk->key[i] = t;
+        s += cs.hist[S][cs_key_pos(t)];
+    }
+    return c ? (double)s / c : 0;
+}
+
 // ---------------------------------------------------------------- 節点 (§3)
 
 static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
@@ -1026,7 +1045,8 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
     double lnd = doLmr ? ln_(d) : 0;
 
     if (cs_stat_on) st[1]++;
-    int n = 0, bestMove = -1, bestValue = -CS_INF, m;
+    int n = 0, bestMove = -1, bestValue = -CS_INF, m, hmDone = 0;
+    double hm = 0;
     int16_t tried[CS_MAXMV];    // 読んだ手 (最後が今の手)
     if (rootNode) memset(cs.tried, 0, sizeof cs.tried);
     while ((m = rootNode ? cs_next_root(&pk, b) : cs_next(&pk, b)) >= 0) {
@@ -1040,7 +1060,8 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
             r = (csp.lmr_a + csp.lmr_b * lnd * cs_lnn[n]) / 100.0;
             if (!t4 && ss->p4[S] < csp.r_wkg) r += csp.r_weak / 100.0;
             if (pvNode) r -= csp.r_pv / 100.0;
-            r -= (double)cs.hist[S][m] / csp.r_hist;
+            if (csp.hmean && !hmDone) hm = cs_hist_mean(&pk, S, tried, n, (int)(8 + 2 * d)), hmDone = 1;
+            r -= (cs.hist[S][m] - hm) / csp.r_hist;
             if (r > d - 1) r = d - 1;
             if (r < 0) r = 0;
         }
@@ -1274,7 +1295,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
             fprintf(stderr, "\n");
         }
         // 詰み、または負けない手が 1 つだけの反復が続いたら、あと stop_it 回で止める (崩れたら数え直す)
-        decided = cs_is_mate(best->score) || nonlosing == 1 ? decided + 1 : 0;
+        decided = cs_is_mate(best->score) || (csp.stop_one && nonlosing == 1) ? decided + 1 : 0;
         if (decided > csp.stop_it) break;
     }
     res->nodes = c->nodes;
