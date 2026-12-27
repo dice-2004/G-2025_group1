@@ -3,13 +3,14 @@
   fit.py DIR[,DIR2...] [--boot 400]
 升 (開局 × 色) ごとの当たりやすさ (弱い罰則つき) と部分の主効果 (on = 1/2、off = −1/2) のロジスティック回帰。SE は升ごとのブートストラップ。
 2 つの部分の組の効きは、主効果に 1 つずつ足して見る。"""
-import sys, os, json, math, itertools, random
+import sys, os, json, gzip, math, itertools, random
 import numpy as np
 def load(dirs):
     G = {}; names = None
     for d in dirs.split(','):
         cfg = json.load(open(os.path.join(d, 'config.json')))
-        for l in open(os.path.join(d, 'games.jsonl')):
+        f = os.path.join(d, 'games.jsonl')
+        for l in (open(f) if os.path.exists(f) else gzip.open(f + '.gz', 'rt')):
             g = json.loads(l); lv = g['levels']
             names = names or (list(lv) if isinstance(lv, dict) else [f['name'] for f in cfg['plan']['factors']])
             x = [float(v) for v in (lv.values() if isinstance(lv, dict) else lv)]

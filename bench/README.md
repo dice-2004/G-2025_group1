@@ -168,3 +168,12 @@ NNUE の使い道は「どの開局で測るか」を選ぶことだけ。開局
 - `git clone --depth 1 https://github.com/dhbloo/rapfi-networks` し、`mix9svq/*`・`classical/*`・`config-example/config.toml` を `pbrain-rapfi` と同じディレクトリに置く (起動時に `Evaluator set to mix9svq` と出る)。
 - `bench/engines.local.json` (git に入れない) に `rapfi-nnue` (持ち時間) や `rapfi-nnue-n50k` (`max_node`) として登録する。NNUE の評価・手は対戦相手としてだけ使う (学習のラベル・開局ブックに使わない)。
 - 登録には `"pre_delay": 0.05` を必ず付ける (engines.json の `rapfi` と同じ)。付けないと、手を返した直後に送った TURN を Rapfi が取りこぼし、`-j 4` では 88 局中 40〜55 局が Rapfi の時間切れになった (2026-12-04。`-j 1` では起きにくい)。
+
+### 負けの証明の割合で候補を絞る (2026-12-27、`proofrate.py`、THINKING_LOG 16.144)
+
+負けが確かな手の後の 84 局面を 30 万ノードで読み、相手の勝ちを証明できた割合を版ごとに比べます。芯の部分ごとの損の順を対局の前に当てました (相関 0.99、5 つの段)。Elo の大きさは出ないので、決めるのは 250 万ノードか 3 秒の対局です。
+
+```sh
+python3 bench/proofrate.py 既定= 候補=rs_tact=1        # 最初の版が対照。-n ノード数、-j 並列数、--bin g2-test
+python3 bench/factorial_elo.py <factorial.py の出力>   # 要因計画の部分ごとの Elo と SE
+```
