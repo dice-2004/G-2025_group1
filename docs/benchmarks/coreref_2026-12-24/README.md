@@ -12,6 +12,7 @@ R-core = 診断用の Rapfi の切り替え `RAPFI_CORE=1` (engine/ には入ら
 | `runs/fd3/` | cs b4dff19 (`fd_cs_<深さ>`) と pbrain-rapfi-core2 (`fd_rc_<深さ>`) を同じ深さで。まとめは `summary.txt` |
 | `games/<新しい段><前の段>_<開局>` | 段の版どうしの 100 万ノードの対局 (R-core d60769ba、各 88 局) |
 | `games/f33_f<旗>_<開局>` | 16.143 の旗 `ev_f33` の G2 対 sw1、100 万ノード |
+| `games/f33_3s_c33`・`f33_3s_config.json`・`f33_3s_analysis.txt` | 16.143 の本番。既定 (c00) 対 `p_ev_f33=3` (c01)、3 秒、176 局ずつ (計画 `bench/confirm_16143.json`。集計は config.json と games.jsonl を同じ場所に置いて `bench/factorial.py analyze`) |
 
 数え直し (リポジトリのルートで):
 ```bash
