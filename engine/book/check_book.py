@@ -70,8 +70,11 @@ def main():
                 print("MISMATCH %s: %s -> %s (book %s)" % (rule, seq, g, mv))
         print("book %s: %d entries, %d probes, hit %d, refused %d (threat/forbidden)" %
               (rule, len(book), len(cases), hit, miss))
+        if miss * 10 > len(cases):   # 五・達四・禁じ手で断るのは一部だけのはず。表引きが壊れて全部断っても見逃さない
+            bad += 1
+            print("TOO MANY REFUSED %s: %d / %d" % (rule, miss, len(cases)))
     if bad:
-        sys.exit("book check: %d mismatches" % bad)
+        sys.exit("book check: %d errors" % bad)
     print("book check OK")
 
 
