@@ -1,0 +1,13 @@
+{
+ "about": "THINKING_LOG 16.144: 元の係数の cs と決め直し版 (core-own f20e686) の差を 5 つに分ける 2^(5-1) 要因計画 (分解能 V、16 組)。on = 決め直し版の形。PT = 外した部品、LM = C1 削り、WD = C2 手数の枝刈りと形のない手、CT = C3 見切り、RS = 残り (評価の単位・根の窓と止め方・並べ方と履歴・葉の差・相手の五の延長)。全部 on = 決め直し版と同じ木。RS = PT*LM*WD*CT",
+ "factors": [
+  {"name": "PT", "on": {"p_cs_off": "114912"}},
+  {"name": "LM", "on": {"p_cs_or1": "1"}},
+  {"name": "WD", "on": {"p_cs_or2": "1"}},
+  {"name": "CT", "on": {"p_cs_or4": "1"}},
+  {"name": "RS", "on": {"p_cs_or496": "1"}}
+ ],
+ "generators": {"RS": ["PT", "LM", "WD", "CT"]},
+ "reps": 1,
+ "seed": 144
+}
