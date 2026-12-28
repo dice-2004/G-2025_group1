@@ -186,6 +186,7 @@ static int cs_set_param(const char *name, long v) {
     if (csp.r_hist < 1) csp.r_hist = 1;
     if (csp.hrange < 1) csp.hrange = 1;
     if (csp.rp < 1) csp.rp = 1;
+    if (csp.eck < 1) csp.eck = 1;
     if (csp.asp_w < 1) csp.asp_w = 1;
     return 1;
 }
