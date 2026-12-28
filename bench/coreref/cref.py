@@ -7,7 +7,9 @@
       1 局面ごとに新しいプロセスで読み、RAPFI_EBDUMP (節点の種類 × 残りの深さの数) と反復ごとの深さ・ノード数を残す。
 環境: RCORE (pbrain-rapfi-core、既定 /home/user/rapfi-core/Rapfi/build/pbrain-rapfi)、RCORE_CWD (設定ファイルのない場所)。
 
-段のビット (RAPFI_CABL、G2 の p_cs_off と同じ番号、docs/CORE_SPEC.md §10): C0 = 1 と 262144 以外を全部切る、C1 から順に戻す。
+段のビット (RAPFI_CABL。測定に使った版の G2 の p_cs_off と同じ番号。今の cs.inc にはない): C0 = 1 と 262144 以外を全部切る、C1 から順に戻す。
+  1 葉の VCF、2 VCF での見切り、4 子の見切り、8 手数の枝刈り、32 一手だけの延長、64 null、128 fail high の削り、512 手ごとの削り (読み直しも)、
+  16384 PV の深さの加減、32768 alpha が上がった後の浅く、65536 置換表の手の延長、131072 形のない手・遠い受けの枝刈り、262144 履歴と応手の加点。
 """
 import sys, os, re, json, gzip, time, tempfile, subprocess
 from multiprocessing import Pool
