@@ -225,14 +225,16 @@ static int cs_tt_probe(uint64_t key, int ply, CsTTE *o) {
 static void cs_tt_store(uint64_t key, int value, int eval, int bound, int move, int depth, int ply) {
     CsTTBucket *bk = &cs_tt[key & cs_tt_mask];
     uint32_t k32 = (uint32_t)(key >> 32) | 1u;
-    CsTTEntry *e = NULL;
-    for (int i = 0; i < 5; i++)
-        if ((bk->e[i].key ^ cs_tt_mix(&bk->e[i])) == k32) { e = &bk->e[i]; break; }
+    CsTTEntry *e = NULL, old = {0};
+    for (int i = 0; i < 5; i++) {
+        old = bk->e[i];     // 検査と読み出しを同じ写しで行う (間に別のスレッドが書いても、別の局面の手を引き継がない)
+        if ((old.key ^ cs_tt_mix(&old)) == k32) { e = &bk->e[i]; break; }
+    }
     if (depth < -20) depth = -20;
     if (depth > 235) depth = 235;
     if (e) {
-        if (bound != CS_B_EXACT && depth + 2 < (int)e->depth - 20) return;
-        if (move < 0) move = (int)(e->mvf & 0x3FF) - 1;
+        if (bound != CS_B_EXACT && depth + 2 < (int)old.depth - 20) return;
+        if (move < 0) move = (int)(old.mvf & 0x3FF) - 1;
     } else {
         int best = 1 << 30;
         for (int i = 0; i < 5; i++) {
@@ -294,6 +296,7 @@ typedef struct {
     float allC[3], allN[3], allR[3];
     CsRec sq[3][NCELL], sh[3][NCELL][256], rel[2][3][16][256];
     CsRec ec_th[8192], ec_rl[8192], ec_lo[65536];   // 評価の補正 (案 EC)
+    Board work;             // 数を作り直すときの作業用の盤
 } CsState;
 
 // 状態はスレッドごとに持つ (分け合うのは置換表だけ)。主スレッドの分だけ静的に置き、補助スレッドの分は使うときに取る
@@ -407,10 +410,11 @@ static void cs_cnt_rebuild(const Board *b) {
     cs.p43[0][BLACK] = cs.p43[0][WHITE] = -1;
     if (b->nmoves > 0) {
         // 局面の写しを初手から並べ直して、手数ごとの数を作る
-        static Board t;
-        t = *b;
-        while (t.nmoves > 0) board_undo(&t);
-        for (int i = 0; i < b->nmoves; i++) cs_put(&t, b->moves[i], b->cell[b->moves[i]]);
+        // 作業用の盤はスレッドごと (共有の static にすると、同時に始めた補助スレッドが壊し合う)
+        Board *t = &cs.work;
+        *t = *b;
+        while (t->nmoves > 0) board_undo(t);
+        for (int i = 0; i < b->nmoves; i++) cs_put(t, b->moves[i], b->cell[b->moves[i]]);
     }
 }
 
