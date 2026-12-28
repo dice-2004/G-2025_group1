@@ -2,7 +2,7 @@
 //
 // 骨組みは docs/CORE_SPEC.md、係数と部品ごとの式は docs/CORE_COEF.md (G2 の測定から決めた値。食い違えばこちらを取る)。
 // この 2 つと G2 のソースだけから書いた (外部のエンジンのコードは見ていない)。
-// 節の番号 (§3.4 など) は CORE_SPEC.md の節。仕様があいまいな所の決め方は CORE_SPEC.md §11 に書いた。
+// 節の番号 (§3.4 など) は CORE_SPEC.md の節。仕様と違う所は CORE_COEF.md §3 に書いた。
 //
 // 使う G2 の部品: 盤 (board_move/board_undo、pat/pat4/p4cnt/vsum/sums_before、board_is_forbidden、hash)、
 // 時間とノードの止め (check_time と Ctx の nodes/stop/max_nodes/hard_ms)、find_on_lines / find_unique_cell / legal。
@@ -34,29 +34,6 @@ static struct {
     .ext5 = 100,
     .stop_it = 1, .max_depth = 99,
 };
-
-static int cs_set_param(const char *name, long v) {
-    int x = (int)v;
-#define CSP(n) else if (!strcmp(name, "cs_" #n)) csp.n = x
-    if (!strcmp(name, "cs")) csp.on = x;
-    CSP(mc_a); CSP(mc_b);
-    CSP(lmr_a); CSP(lmr_b); CSP(r_pv); CSP(r_hist);
-    CSP(fut); CSP(fut_d);
-    CSP(asp_d); CSP(asp_w); CSP(asp_inf);
-    CSP(hrange); CSP(ohist); CSP(rp); CSP(rq);
-    CSP(ocm); CSP(ow_s); CSP(ow_o);
-    CSP(ext5);
-    CSP(stop_it); CSP(max_depth);
-    else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
-    else return 0;
-#undef CSP
-    // 0 で割らない。根の窓は必ず開く
-    if (csp.r_hist < 1) csp.r_hist = 1;
-    if (csp.hrange < 1) csp.hrange = 1;
-    if (csp.rp < 1) csp.rp = 1;
-    if (csp.asp_w < 1) csp.asp_w = 1;
-    return 1;
-}
 
 // ---------------------------------------------------------------- 定数・表
 
@@ -132,16 +109,59 @@ typedef struct { int hit, value, eval, move, depth, bound; } CsTTE;
 static void cs_tt_alloc(void) {
     if (cs_tt && cs_tt_mb == tt_mb) return;
     free(cs_tt);
-    cs_tt = NULL;
     size_t n = 1;
     while (n * 2 * sizeof(CsTTBucket) <= (size_t)tt_mb << 20) n *= 2;
     void *p = NULL;
-    while (posix_memalign(&p, 64, n * sizeof(CsTTBucket)) && n > 1) p = NULL, n /= 2;   // 取れなければ半分にする
+    while (posix_memalign(&p, (size_t)1 << 21, n * sizeof(CsTTBucket)) && n > 1) p = NULL, n /= 2;   // 取れなければ半分にする
     if (!p) abort();
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+    madvise(p, n * sizeof(CsTTBucket), MADV_HUGEPAGE);   // 大きなページを頼む (今の置換表と同じ、THINKING_LOG 17.10)
+#endif
     memset(p, 0, n * sizeof(CsTTBucket));
     cs_tt = p;
     cs_tt_mask = n - 1;
     cs_tt_mb = tt_mb;
+}
+
+// 使うほうの置換表だけを持つ (両方を持つと max_memory を超える)
+static int cs_tt_use(void) {
+    if (!csp.on) {
+        free(cs_tt);
+        cs_tt = NULL;
+        return 0;
+    }
+    free(tt);
+    tt = NULL;
+    tt_used = 0;
+    cs_tt_alloc();
+    return 1;
+}
+
+static int cs_set_param(const char *name, long v) {
+    int x = (int)v;
+#define CSP(n) else if (!strcmp(name, "cs_" #n)) csp.n = x
+    if (!strcmp(name, "cs")) {
+        int change = csp.on != x;
+        csp.on = x;
+        if (change && (tt || cs_tt)) search_warmup();   // 対局の途中で替えたとき、次の手の持ち時間の外で表を用意する
+    }
+    CSP(mc_a); CSP(mc_b);
+    CSP(lmr_a); CSP(lmr_b); CSP(r_pv); CSP(r_hist);
+    CSP(fut); CSP(fut_d);
+    CSP(asp_d); CSP(asp_w); CSP(asp_inf);
+    CSP(hrange); CSP(ohist); CSP(rp); CSP(rq);
+    CSP(ocm); CSP(ow_s); CSP(ow_o);
+    CSP(ext5);
+    CSP(stop_it); CSP(max_depth);
+    else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
+    else return 0;
+#undef CSP
+    // 0 で割らない。根の窓は必ず開く
+    if (csp.r_hist < 1) csp.r_hist = 1;
+    if (csp.hrange < 1) csp.hrange = 1;
+    if (csp.rp < 1) csp.rp = 1;
+    if (csp.asp_w < 1) csp.asp_w = 1;
+    return 1;
 }
 
 static void cs_tt_clear(void) {
@@ -446,8 +466,8 @@ static int cs_quick(Board *b, int ply, int beta) {
     if (cs_mate_in(ply + 5) < beta) return 0;
     int ofours = cs_n4(b, O);
     if (cs_n(b, S, P4_BLOCK4_FLEX3)) {
-        // 連珠: 白は相手に四の手がなければ勝ち、黒はいつも仮に打って確かめる。禁じ手のないルールは §8.1 のとおり
-        if (cs_renju ? S == WHITE && ofours == 0 : S == WHITE || ofours == 0) return cs_mate_in(ply + 5);
+        // 相手に四の手がなければ勝ち (連珠の黒はいつも)。そうでなければ仮に打って確かめる
+        if (ofours == 0 && !(cs_renju && S == BLACK)) return cs_mate_in(ply + 5);
         int cand[CS_MAXMV], n = cs_candidates(b, cand);
         for (int i = 0; i < n; i++) {
             int t = cand[i];
@@ -1175,7 +1195,6 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     Ctx *c = &ctxs[0];
     cs_init_tables(b);
     cs_offsets_init();
-    cs_tt_alloc();
     cs_tt_gen++;
     cs.c = c;
     cs.b = b;
@@ -1204,15 +1223,15 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
                     res->move = res->pv[0] = to_pos(x, y);
                     res->pvlen = 1;
                     res->score = cs_mated_in(2);
-                    res->reason = "cs";
                     res->ms = (int)(now_ms() - c->t0);
                     return;
                 }
+        res->reason = "no-move";    // 満局 (res->move は −1 のまま)
+        return;
     }
     for (int i = 0; i < cs.nroot; i++) cs.rootidx[cs.root[i].pos] = i;
     res->move = cs.root[0].pos;
     res->score = 0;
-    res->reason = "cs";
 
     // 五を作る手・五を防げる手が 1 つだけ: 読まずに指す
     int S = board_side(b), O = opp_color(S);

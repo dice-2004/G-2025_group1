@@ -234,8 +234,9 @@ void search_set_threads(int n) {
 // 新しい対局: 置換表は局面のハッシュで引くので前の対局の内容も正しいまま使える (消さない)。
 // 全体を消すと 128MB の確保直後は数百 ms かかる (ページの割り当て) ので、ルールや評価が変わった時だけ消す
 static void rs_sv_clear(void);   // 案 SV (rs.inc)
+static int cs_tt_use(void);     // 芯 cs を使う設定 (p_cs = 1) なら、cs の置換表だけを用意して 1 を返す (cs.inc)
 void search_new_game(void) {
-    tt_alloc();
+    if (!cs_tt_use()) tt_alloc();
     for (int i = 0; i < MAX_THREADS; i++) memset(ctxs[i].history, 0, sizeof ctxs[i].history), memset(ctxs[i].ph, 0, sizeof ctxs[i].ph);
     rs_sv_clear();   // 案 SV の数は対局ごとに消す (前の対局で数えた値を持ち越さない)
 }
@@ -243,8 +244,10 @@ void search_new_game(void) {
 // 対局の前 (START の応答の前、持ち時間の外) に呼ぶ: 置換表と各スレッドの詰み探索の表を確保して全ページに触れておく。
 // 触れていないページは最初に使う時に OS が割り当てる (1 ページごとに割り込み)。対局ごとに新しいプロセスで始めると
 // 最初の 2〜3 手がこれで遅くなり、複数スレッドでは割り当てが競合してさらに遅くなる (2 スレッドで最初の手が 1 段浅くなっていた)
+static void cs_tt_clear(void);
+
 void search_warmup(void) {
-    tt_alloc();
+    if (!cs_tt_use()) tt_alloc();
     if (tt && !tt_warm) {
         if (!tt_used) memset(tt, 0, (tt_mask + 1) * 2 * sizeof(TTEntry));
         tt_warm = 1;
@@ -254,7 +257,6 @@ void search_warmup(void) {
     ts_warm();
 }
 
-static void cs_tt_clear(void);
 void search_clear_tt(void) {
     cs_tt_clear();
     if (tt && tt_used) memset(tt, 0, (tt_mask + 1) * 2 * sizeof(TTEntry));   // 確保したばかりなら 0 のまま
@@ -3216,9 +3218,11 @@ static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *re
         pol_rule = b->rule.forbid_33 * 4 + b->rule.forbid_44 * 2 + b->rule.forbid_overline;
     }
     rs_fast_init();
-    tt_alloc();
-    tt_used = 1;
-    tt_gen++;
+    if (!cs_tt_use()) {
+        tt_alloc();
+        tt_used = 1;
+        tt_gen++;
+    }
     __atomic_store_n(&g_stop, 0, __ATOMIC_RELAXED);
     double t0 = now_ms();
     ctx_reset(c, b, 0, t0);
