@@ -159,7 +159,7 @@ python3 bench/gen_openings.py --rule renju --engine rapfi-nnue --pre-nodes 30000
 
 | 日付 | 案 | 結果 |
 |---|---|---|
-| (まだ無い) | | |
+| 2026-12-28 | c2ab + RP + RQ + 手数の上限 4 + d (16.147)。今の既定と 3 秒 200 局、rapfi-n1m と 3 秒 200 局ずつ | 対局中 |
 
 ## 完成条件の測り方 (2026-12-02 決定)
 
