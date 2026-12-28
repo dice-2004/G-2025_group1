@@ -25,6 +25,10 @@ static struct {
     // 根の窓: 深さ asp_d から、半幅 asp_w、広げた半幅が asp_inf 以上なら無限
     int asp_d, asp_w, asp_inf;
     // 根の読み方の候補 (THINKING_LOG 15.97、0 = 使わない)
+    int asp_wl;         // > 0: 下の半幅の初めの値 (0 = asp_w と同じ、15.98 の Y-3)
+    int asp_g;          // 外れた側の広げ方 (%)
+    int asp_sh;         // 上に外れた回数 (この値まで) だけ、読み直しを浅くする。下に外れたら元の深さ (Y-1)
+    int asp_lb;         // 1 = 下に外れたら beta を前の値まで下げる (1 反復に 1 回、Y-1)
     int rt_half;        // 1 = 根の 3 番目以降の削りを半分 (X-2)
     int rt_last;        // > 0: 残りが直前の反復の rt_last % より少なければ、深くせず同じ深さで残りの手を広く読む (X-3、深さ 10 以上)
     int rt_drop;        // > 0: 先頭の手の値が前の反復より rt_drop 以上落ちた読みだけ、削りを半分 (X-4)
@@ -62,7 +66,7 @@ static struct {
     .mc_a = 80, .mc_b = 20,
     .lmr_a = 50, .lmr_b = 60, .r_weak = 50, .r_wkg = 5, .r_pv = 100, .r_hist = 8192, .hmean = 0,
     .fut_a = 500, .fut_b = 200, .fut_d = 5,
-    .asp_d = 4, .asp_w = 400, .asp_inf = 3200,
+    .asp_d = 4, .asp_w = 400, .asp_inf = 3200, .asp_g = 200,
     .hb_a = 128, .hb_q = 0, .hb_max = 1024, .hrange = 8192, .ohist = 60,
     .ocm = 30, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
@@ -83,7 +87,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(mc_a); CSP(mc_b); CSP(mc_na); CSP(mc_nb); CSP(r_ni);
     CSP(lmr_a); CSP(lmr_b); CSP(r_weak); CSP(r_wkg); CSP(r_pv); CSP(r_hist); CSP(hmean);
     CSP(fut_a); CSP(fut_b); CSP(fut_d);
-    CSP(asp_d); CSP(asp_w); CSP(asp_inf); CSP(rt_half); CSP(rt_last); CSP(rt_drop); CSP(rt_sort); CSP(asp_up); CSP(asp_lo); CSP(asp_dyn);
+    CSP(asp_d); CSP(asp_w); CSP(asp_inf); CSP(asp_wl); CSP(asp_g); CSP(asp_sh); CSP(asp_lb); CSP(rt_half); CSP(rt_last); CSP(rt_drop); CSP(rt_sort); CSP(asp_up); CSP(asp_lo); CSP(asp_dyn);
     CSP(hb_a); CSP(hb_q); CSP(hb_max); CSP(hrange); CSP(ohist);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5);
@@ -1576,7 +1580,9 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
             }
             if (upW > w) w = upW;
             wl = wh = w < csp.asp_inf ? w : CS_INF;
+            if (csp.asp_wl > 0) wl = csp.asp_wl;
         }
+        int wh0 = wh, upN = 0, lbUsed = 0;
         upW = 0;
         for (;;) {
             int alpha = wl == CS_INF ? -CS_INF : prevValue - wl, beta = wh == CS_INF ? CS_INF : prevValue + wh;
@@ -1585,7 +1591,9 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
             cs.rootPass++;
             cs.rootC = prevValue;
             cs.rootWl = wl;
-            v = cs_search(alpha, beta, D, 0, 1);
+            int rD = D - (upN < csp.asp_sh ? upN : csp.asp_sh);
+            if (rD < 4) rD = D < 4 ? D : 4;
+            v = cs_search(alpha, beta, rD, 0, 1);
             if (cs.rootWl != wl) {   // 根の中で下を広げた
                 wl = cs.rootWl;
                 alpha = wl == CS_INF || prevValue - wl < -CS_INF ? -CS_INF : prevValue - wl;
@@ -1607,10 +1615,19 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
             for (int i = 0; i < cs.nroot; i++) cs.rootidx[cs.root[i].pos] = i;
             if (c->stop) break;
             // 外れた側だけ半幅を 2 倍 (asp_inf 以上か、詰みの値なら無限)
-            if (v <= alpha && alpha > -CS_INF) wl = wl * 2 >= csp.asp_inf || cs_is_mate(v) ? CS_INF : wl * 2;
-            else if (csp.asp_up && v >= beta && beta < CS_INF && !cs_is_mate(v)) { upW = wh * 2; break; }
-            else if (v >= beta && beta < CS_INF) wh = wh * 2 >= csp.asp_inf || cs_is_mate(v) ? CS_INF : wh * 2;
-            else break;
+            if (v <= alpha && alpha > -CS_INF) {
+                wl = wl * csp.asp_g / 100 >= csp.asp_inf || cs_is_mate(v) ? CS_INF : wl * csp.asp_g / 100;
+                upN = 0;
+                if (csp.asp_lb && !lbUsed) wh = 0, lbUsed = 1;
+            } else if (csp.asp_up && v >= beta && beta < CS_INF && !cs_is_mate(v)) { upW = wh * 2; break; }
+            else if (v >= beta && beta < CS_INF) {
+                if (cs_is_mate(v)) wh = CS_INF, upN = 0;
+                else {
+                    wh = wh == 0 ? wh0 : wh * csp.asp_g / 100;
+                    if (wh >= csp.asp_inf) wh = CS_INF;
+                    upN++;
+                }
+            } else break;
         }
         if (c->stop) {
             // 終えた手の値を使う (§2.2)。先頭に値がなければ前の反復の結果のまま
