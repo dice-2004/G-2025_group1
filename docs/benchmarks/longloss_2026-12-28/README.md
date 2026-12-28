@@ -1,0 +1,24 @@
+# 新しい開発用の開局 dev160 での測り直しと、手の損の場所 (2026-12-28、THINKING_LOG 16.147)
+
+開局は bench/openings/renju_dev160.txt。dev1〜dev4 は、上から 40 行ずつ分けたものです。両方の色で打ちます。
+土台は 15.92 の係数 c2ab + RP (旗 cs_rh=1, cs_rp=64)。RQ は cs_rq=3。実行ファイルは枝 claude/core-cause-1798389574 から作ります。
+
+| 名前 (games/名前_devN) | 対局 | 数える側の名前 |
+|---|---|---|
+| c2r、rq | c2ab + RP、c2ab + RP + RQ 対 今の既定。250 万ノード | — (下の pairg.py で数える) |
+| len1000000 | c2ab + RP 対 元の芯。100 万ノード | own |
+| pt1000000 | c2ab + RP に外した部品 5 つを入れ直した版 対 c2ab + RP | own |
+| sw_wd、sw_ct、sw_lm | c2ab + RP の 1 段だけを元の形に戻した版 対 c2ab + RP。wd = 手数の上限、ct = 早い見切り、lm = 削りの式 | own |
+| h_ld30 | 案 LD (cs_ld=30) 対 c2ab + RP + RQ | own |
+| h_mc6 | 上限を 6 + 1.5d に狭めた版 対 c2ab + RP + RQ。向きを知った後に選んだ値なので、比べる目印だけに使う。既定の候補ではない | own |
+
+元の芯と元の形を含む診断用の実行ファイルは、リポジトリにありません (Rapfi に近い係数を含むため)。
+reads/ は証明の割合の読みで、lb1 = 案 RW・RD・RB、rc1 = 案 RC、len250k と len4m = 読む長さを変えたもの、av1m = 「同じ負けの手をまた選ぶ割合」(使えなかった物差し)。
+
+```sh
+D=docs/benchmarks/longloss_2026-12-28
+python3 $D/score.py len1000000=own pt1000000=own sw_wd=own sw_ct=own sw_lm=own h_mc6=own h_ld30=own
+A=docs/benchmarks/invorder_2026-12-27; G=$D/games
+# RQ と c2ab + RP の差: +0.048 SE 0.033
+python3 $A/pairg.py $(for i in 1 2 3 4; do echo $G/rq_dev$i.jsonl.gz $G/c2r_dev$i.jsonl.gz; done)
+```
