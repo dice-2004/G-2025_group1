@@ -1,0 +1,3 @@
+{"about": "THINKING_LOG 16.147: c2ab + RP に、外した部品を 1 つずつ入れ直す 2^(5-1) 要因計画 (分解能 V、16 組)。250 万ノード、相手は今の既定、開局は renju_dev160。診断用の版 (元の係数を含むのでリポジトリに無い) で打つ。--engine に p_cs=1+p_cs_off=114912+p_cs_or503=1+p_cs_rpq=1。SE = 一手だけの延長、TE = 置換表の手の延長、FH = fail high の印、PD = PV の深さの加減、AD = alpha が上がった後の 1 手。null move は木がほとんど変わらないので入れない",
+ "factors": [{"name": "SE", "on": {"p_cs_pn32": "1"}}, {"name": "TE", "on": {"p_cs_pn65536": "1"}}, {"name": "FH", "on": {"p_cs_pn128": "1"}}, {"name": "PD", "on": {"p_cs_pn16384": "1"}}, {"name": "AD", "on": {"p_cs_pn32768": "1"}}],
+ "generators": {"AD": ["SE", "TE", "FH", "PD"]}, "reps": 1, "seed": 16147}
