@@ -46,6 +46,8 @@ static struct {
     int ld, ldb;
     // 案 LC (16.147): 前にこの節点を切った手が lc 番目以降でやっと見つかった手 (= ほかの手は外れた) なら、残り lcd 手以上で lcx/100 手延ばす
     int lc, lcd, lcx;
+    // 案 RC (16.147): 細かい文脈ごとの成績を、RP + RQ の見積もりとの差で足す。1 = 直前の相手の升 × 升、2 = 2 手前の自分の升 × 升、4 = 盤の脅威の組 × 形。rck = 見積もりを信じる重み
+    int rc, rck;
     int rs, rp;   // 案 RS: 期待との差で数える (1 = 順番、2 = 静的な点の開き)。案 RP: 形ごとに数える (値 = 升の成績を信じる重み)
     // 筋から履歴へ (16.145 3 巡目、既定は 0、%): la = 節点を切った筋で同じ側が後から打つ手に、手順ごとに la% ずつ減らして加点する。
     // df = 全部の手が負けた節点で、相手の筋の升を負けた側の履歴に、df% から同じように減らして加点する
@@ -64,7 +66,7 @@ static struct {
     .ocm = 30, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
     .ext5 = 100,
-    .cf = 0, .cf_div = 25, .cf_mul = 13, .sn = 0, .rr = 0, .ws = 0, .rq = 0, .rw = 0, .rdec = 0, .rdb = 0, .ld = 0, .ldb = 0, .lc = 0, .lcd = 6, .lcx = 100, .rh = 0, .rk = 0, .rs = 0, .rp = 0, .la = 0, .df = 0, .oc = 0,
+    .cf = 0, .cf_div = 25, .cf_mul = 13, .sn = 0, .rr = 0, .ws = 0, .rq = 0, .rw = 0, .rdec = 0, .rdb = 0, .ld = 0, .ldb = 0, .lc = 0, .lcd = 6, .lcx = 100, .rc = 0, .rck = 64, .rh = 0, .rk = 0, .rs = 0, .rp = 0, .la = 0, .df = 0, .oc = 0,
     .stop_it = 1, .stop_one = 1, .max_depth = 99,
 };
 
@@ -84,7 +86,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(hb_a); CSP(hb_q); CSP(hb_max); CSP(hrange); CSP(ohist);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5);
-    CSP(cf); CSP(cf_div); CSP(cf_mul); CSP(sn); CSP(rr); CSP(ws); CSP(rq); CSP(rw); CSP(rdec); CSP(rdb); CSP(ld); CSP(ldb); CSP(lc); CSP(lcd); CSP(lcx); CSP(rh); CSP(rk); CSP(rs); CSP(rp); CSP(la); CSP(df); CSP(oc);
+    CSP(cf); CSP(cf_div); CSP(cf_mul); CSP(sn); CSP(rr); CSP(ws); CSP(rq); CSP(rw); CSP(rdec); CSP(rdb); CSP(ld); CSP(ldb); CSP(lc); CSP(lcd); CSP(lcx); CSP(rc); CSP(rck); CSP(rh); CSP(rk); CSP(rs); CSP(rp); CSP(la); CSP(df); CSP(oc);
     CSP(stop_it); CSP(stop_one); CSP(max_depth);
     else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
     else return 0;
@@ -289,6 +291,8 @@ static struct {
     CsLine line[CS_MAXPLY + 12];    // [根からの手数] その節点の値を決めた筋 (案 CF)
     float rhA[3], snM[2][36], rrn[8][256], rrh[8][256], rrN[8], rrH[8], rhC[3], rhN[3], rkc[2][3][NCELL], rkn[2][3][NCELL], rkC[2][3], rkN[2][3], rhe[3][NCELL], rsC[64], rsN[64];
     struct { float d, n; } rh2[3][NCELL], rp2[3][NCELL][256], rq2[2][3][16][256], rb2[3][3][NCELL][256];
+    struct { float d, n; } rc2[2][3][226][225], rt2[3][36][256];
+    int rcy[2], rtk;        // いま見ている節点の、直前の相手の升と 2 手前の自分の升 (0〜224、なければ 225)、脅威の組
     int band;               // いま見ている節点の深さの帯 (案 rdb)
       // 案 RP: 期待との差の重み・読んだ重み (形ごと)     // 案 RH: 2 番目以降で読んで切れた重み・読んだ重み (升ごと、全体)
     float ocs[3][NCELL], ocn[3][NCELL], ocS, ocQ, ocN;      // 案 OC: 葉の評価 (黒から見た値) の和と数 (占めた色と升ごと、全体。ocQ は 2 乗の和)
@@ -724,6 +728,7 @@ static inline int cs_table_score(const Board *b, int S, int O, int x) {
 enum { CS_ST_T5, CS_ST_F4, CS_ST_43, CS_ST_NORMAL };
 
 static inline int cs_hval(int S, int x, int ps, int po);
+static void cs_rc_node(const Board *b, int S);
 static int cs_oc(int x);
 
 typedef struct {
@@ -768,6 +773,7 @@ static void cs_pick_gen(CsPicker *pk, Board *b) {
     int S = board_side(b), O = opp_color(S);
     int list[CS_MAXMV], n = 0;
     cs.band = pk->band;
+    if (!pk->vcf) cs_rc_node(b, S);
     pk->gen = 1;
     if (pk->stage == CS_ST_T5) {
         int q = find_unique_cell(b, O, P4_FIVE);
@@ -905,6 +911,21 @@ static void cs_rel_init(void) {
     }
 }
 static inline int cs_rel(int x, int y) { return cs_relt[x - y + NCELL]; }
+static inline int cs_c225(const Board *b, int p) { return pos_y(p) * b->size + pos_x(p); }
+static int cs_sn_key(const Board *b, int S, int O);
+static void cs_rc_node(const Board *b, int S) {     // 節点の文脈を決める (石を置く前の盤で呼ぶ)
+    if (!csp.rc) return;
+    for (int i = 0; i < 2; i++) cs.rcy[i] = b->nmoves > i ? cs_c225(b, b->moves[b->nmoves - 1 - i]) : 225;
+    if (csp.rc & 4) cs.rtk = cs_sn_key(b, S, opp_color(S));
+}
+static float cs_rc_val(const Board *b, int S, int x, int q) {
+    float r = 0;
+    int c = cs_c225(b, x);
+    for (int i = 0; i < 2; i++)
+        if (csp.rc >> i & 1) r += cs.rc2[i][S][cs.rcy[i]][c].d / (cs.rc2[i][S][cs.rcy[i]][c].n + csp.rck);
+    if (csp.rc & 4) r += cs.rt2[S][cs.rtk][q].d / (cs.rt2[S][cs.rtk][q].n + csp.rck);
+    return r;
+}
 static float cs_rq_val(const Board *b, int S, int x, int q) {
     float r = 0;
     for (int i = 0; i < 2; i++)
@@ -931,6 +952,7 @@ static inline int cs_hval(int S, int x, int ps, int po) {
     if (csp.rs) r = (cs.rh2[S][x].d - cs.rhe[S][x]) / (cs.rh2[S][x].n + k);
     if (csp.rp) r = (cs.rp2[S][x][(ps & 15) << 4 | (po & 15)].d + csp.rp * r) / (cs.rp2[S][x][(ps & 15) << 4 | (po & 15)].n + csp.rp);
     if (csp.rq) r += cs_rq_val(cs.b, S, x, (ps & 15) << 4 | (po & 15));
+    if (csp.rc) r += cs_rc_val(cs.b, S, x, (ps & 15) << 4 | (po & 15));
     if (csp.rdb) r += cs.rb2[cs.band][S][x][(ps & 15) << 4 | (po & 15)].d / (cs.rb2[cs.band][S][x][(ps & 15) << 4 | (po & 15)].n + 64);
     r = csp.hrange * r / (r > 0 ? 1.0001f - all : all + 1e-4f);
     return r > csp.hrange ? csp.hrange : r < -csp.hrange ? -csp.hrange : (int)r;
@@ -961,9 +983,12 @@ static void cs_rh_record(const Board *b, int S, int O, const int16_t *tried, int
             cs.rsC[bin] += hit, cs.rsN[bin] += w;
             cs.rhe[S][x] += w * e;
         }
-        if (csp.rq) {
+        if (csp.rq | csp.rc) {
             int q = (cs_p4(b, S, x) & 15) << 4 | (cs_p4(b, O, x) & 15);
-            float t = hit - w * (all + cs_rp_rate(S, x, q, all) + cs_rq_val(b, S, x, q));
+            float t = hit - w * (all + cs_rp_rate(S, x, q, all) + (csp.rq ? cs_rq_val(b, S, x, q) : 0) + (csp.rc ? cs_rc_val(b, S, x, q) : 0));
+            for (int j = 0; j < 2; j++)
+                if (csp.rc >> j & 1) { int c = cs_c225(b, x); cs.rc2[j][S][cs.rcy[j]][c].d += t, cs.rc2[j][S][cs.rcy[j]][c].n += w; }
+            if (csp.rc & 4) cs.rt2[S][cs.rtk][q].d += t, cs.rt2[S][cs.rtk][q].n += w;
             for (int j = 0; j < 2; j++)
                 if ((csp.rq >> j & 1) && b->nmoves > j) {
                     int k = cs_rel(x, b->moves[b->nmoves - 1 - j]);
@@ -1299,6 +1324,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
             if (pvNode) r -= csp.r_pv / 100.0;
             if (csp.hmean && !hmDone) hm = cs_hist_mean(&pk, S, tried, n, (int)(8 + 2 * d)), hmDone = 1;
             cs.band = pk.band;
+            cs_rc_node(b, S);
             r -= (cs_hval(S, m, ss->p4[S], ss->p4[O]) - hm) / csp.r_hist;
             if (csp.rr) {
                 rrd = (int)d / 2 > 7 ? 7 : (int)d / 2, rrq = (ss->p4[S] & 15) << 4 | (ss->p4[O] & 15);
@@ -1374,7 +1400,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         int bonus = cs_hbonus(d);
         for (int i = 0; i < n - 1; i++) cs_hupd(&cs.hist[S][tried[i]], -bonus);
         cs_hupd(&cs.hist[S][bestMove], bonus);
-        if (csp.rh && n > 1) cs.band = pk.band, cs_rh_record(b, S, O, tried, n, csp.rw == 1 ? (float)(d * d / 6) : csp.rw == 2 ? 1 : (float)d);
+        if (csp.rh && n > 1) cs.band = pk.band, cs_rc_node(b, S), cs_rh_record(b, S, O, tried, n, csp.rw == 1 ? (float)(d * d / 6) : csp.rw == 2 ? 1 : (float)d);
         if (csp.la) cs_line_credit(S, &mine, 2, bonus, csp.la);
         if (prevMove >= 0) cs.cm[O][prevMove] = (int16_t)bestMove;
         if (cs_stat_on) st[3]++, st[4] += n == 1;
@@ -1466,7 +1492,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     memset(cs.rrn, 0, sizeof cs.rrn), memset(cs.rrh, 0, sizeof cs.rrh), memset(cs.rrN, 0, sizeof cs.rrN), memset(cs.rrH, 0, sizeof cs.rrH), cs.snTick = 0;
     memset(cs.ocs, 0, sizeof cs.ocs), memset(cs.ocn, 0, sizeof cs.ocn), cs.ocS = cs.ocQ = cs.ocN = 0, cs.ocTick = 0, cs.rootn = b->nmoves;
     memset(cs.rkc, 0, sizeof cs.rkc), memset(cs.rkn, 0, sizeof cs.rkn), memset(cs.rkC, 0, sizeof cs.rkC), memset(cs.rkN, 0, sizeof cs.rkN);
-    memset(cs.rhe, 0, sizeof cs.rhe), memset(cs.rsC, 0, sizeof cs.rsC), memset(cs.rsN, 0, sizeof cs.rsN), memset(cs.rp2, 0, sizeof cs.rp2), memset(cs.rq2, 0, sizeof cs.rq2), memset(cs.rb2, 0, sizeof cs.rb2), cs.band = 0;
+    memset(cs.rhe, 0, sizeof cs.rhe), memset(cs.rsC, 0, sizeof cs.rsC), memset(cs.rsN, 0, sizeof cs.rsN), memset(cs.rp2, 0, sizeof cs.rp2), memset(cs.rq2, 0, sizeof cs.rq2), memset(cs.rb2, 0, sizeof cs.rb2), memset(cs.rc2, 0, sizeof cs.rc2), memset(cs.rt2, 0, sizeof cs.rt2), cs.band = 0;
     memset(cs.rh2, 0, sizeof cs.rh2), memset(cs.rhA, 0, sizeof cs.rhA), memset(cs.rhC, 0, sizeof cs.rhC), memset(cs.rhN, 0, sizeof cs.rhN);
     memset(cs.cm, -1, sizeof cs.cm);
     cs_cnt_rebuild(b);
