@@ -50,6 +50,8 @@ static struct {
     int rc, rck;
     // 案 NT (16.147): 切れると見込む節点 (遅い手や、全部外れると見込む節点の手の、すぐ下) で、削りを nt/100 手足す。ntb = そうでない (PV でない) 節点に足す分
     int nt, ntb;
+    // 案 WB (16.147): 手数の上限を、1 手 = 1 でなく「平均の切れる割合 ÷ その手の切れる見込み」(1/w〜w 倍、w = wb/10) で使う。見込みの低い手ほど上限を早く使い切る
+    int wb;
     int rs, rp;   // 案 RS: 期待との差で数える (1 = 順番、2 = 静的な点の開き)。案 RP: 形ごとに数える (値 = 升の成績を信じる重み)
     // 筋から履歴へ (16.145 3 巡目、既定は 0、%): la = 節点を切った筋で同じ側が後から打つ手に、手順ごとに la% ずつ減らして加点する。
     // df = 全部の手が負けた節点で、相手の筋の升を負けた側の履歴に、df% から同じように減らして加点する
@@ -68,7 +70,7 @@ static struct {
     .ocm = 30, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
     .ext5 = 100,
-    .cf = 0, .cf_div = 25, .cf_mul = 13, .sn = 0, .rr = 0, .ws = 0, .rq = 0, .rw = 0, .rdec = 0, .rdb = 0, .ld = 0, .ldb = 0, .lc = 0, .lcd = 6, .lcx = 100, .rc = 0, .rck = 64, .nt = 0, .ntb = 0, .rh = 0, .rk = 0, .rs = 0, .rp = 0, .la = 0, .df = 0, .oc = 0,
+    .cf = 0, .cf_div = 25, .cf_mul = 13, .sn = 0, .rr = 0, .ws = 0, .rq = 0, .rw = 0, .rdec = 0, .rdb = 0, .ld = 0, .ldb = 0, .lc = 0, .lcd = 6, .lcx = 100, .rc = 0, .rck = 64, .nt = 0, .ntb = 0, .wb = 0, .rh = 0, .rk = 0, .rs = 0, .rp = 0, .la = 0, .df = 0, .oc = 0,
     .stop_it = 1, .stop_one = 1, .max_depth = 99,
 };
 
@@ -88,7 +90,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(hb_a); CSP(hb_q); CSP(hb_max); CSP(hrange); CSP(ohist);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5);
-    CSP(cf); CSP(cf_div); CSP(cf_mul); CSP(sn); CSP(rr); CSP(ws); CSP(rq); CSP(rw); CSP(rdec); CSP(rdb); CSP(ld); CSP(ldb); CSP(lc); CSP(lcd); CSP(lcx); CSP(rc); CSP(rck); CSP(nt); CSP(ntb); CSP(rh); CSP(rk); CSP(rs); CSP(rp); CSP(la); CSP(df); CSP(oc);
+    CSP(cf); CSP(cf_div); CSP(cf_mul); CSP(sn); CSP(rr); CSP(ws); CSP(rq); CSP(rw); CSP(rdec); CSP(rdb); CSP(ld); CSP(ldb); CSP(lc); CSP(lcd); CSP(lcx); CSP(rc); CSP(rck); CSP(nt); CSP(ntb); CSP(wb); CSP(rh); CSP(rk); CSP(rs); CSP(rp); CSP(la); CSP(df); CSP(oc);
     CSP(stop_it); CSP(stop_one); CSP(max_depth);
     else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
     else return 0;
@@ -961,6 +963,14 @@ static inline int cs_hval(int S, int x, int ps, int po) {
     return r > csp.hrange ? csp.hrange : r < -csp.hrange ? -csp.hrange : (int)r;
 }
 static inline int cs_band(double d) { return !csp.rdb || d < csp.rdb ? 0 : d < 2 * csp.rdb ? 1 : 2; }
+// 手 x が 2 番目以降で読まれて切れる見込み (RP・RQ の見積もり) と、全体の平均との比から、上限を使う量
+static double cs_wb_cost(const Board *b, int S, int x, int ps, int po) {
+    int q = (ps & 15) << 4 | (po & 15);
+    double all = cs.rhA[S], e = all + cs_rp_rate(S, x, q, (float)all) + (csp.rq ? cs_rq_val(b, S, x, q) : 0), w = csp.wb / 10.0;
+    if (e < all / 100) e = all / 100;
+    double c = all > 0 ? all / e : 1;
+    return c > w ? w : c < 1 / w ? 1 / w : c;
+}
 static void cs_rh_record(const Board *b, int S, int O, const int16_t *tried, int n, float w) {
     if (csp.rk) {
         int best = cs_p4(b, S, tried[n - 1]) >= P4_FLEX3;
@@ -1295,7 +1305,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
 
     if (cs_stat_on) st[1]++;
     int n = 0, skipped = 0, bestMove = -1, bestValue = -CS_INF, m, hmDone = 0;
-    double hm = 0;
+    double hm = 0, used = 0;
     int16_t tried[CS_MAXMV];    // 読んだ手 (最後が今の手)
     CsLine mine, ref;           // この節点の筋、最初に読んだ手を負かした筋
     mine.n = ref.n = 0;
@@ -1305,6 +1315,9 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         if (csp.ws && lim < CS_MAXMV && bestValue > -SCORE_WIN_MIN) {
             if (n * 100 >= lim * (100 + csp.ws)) break;
             if (n * 100 >= lim * (100 + csp.ws * (double)cs_hval(S, m, cs_p4(b, S, m), cs_p4(b, O, m)) / csp.hrange)) continue;
+        } else if (csp.wb && lim < CS_MAXMV) {
+            if (used >= lim && bestValue > -SCORE_WIN_MIN) break;
+            used += cs_wb_cost(b, S, m, cs_p4(b, S, m), cs_p4(b, O, m));
         } else if (n >= lim && bestValue > -SCORE_WIN_MIN) {   // この手から後ろを全部捨てる (cf のビット 2: 筋の升の手だけは順番を割り引いて数える)
             if (!(csp.cf & 2) || !ref.n || (n + skipped + 1) * 10 / csp.cf_div >= lim) break;
             if (!cs_line_has(&ref, m)) { skipped++; continue; }
