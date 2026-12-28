@@ -32,7 +32,7 @@ static struct {
     .hrange = 8192, .ohist = 30, .rp = 64, .rq = 1,
     .ocm = 15, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
-    .ec = 0, .eck = 64, .ecm = 3000,
+    .ec = 7, .eck = 64, .ecm = 3000,
     .ext5 = 100,
     .stop_it = 1, .max_depth = 99,
 };
@@ -186,6 +186,7 @@ static int cs_set_param(const char *name, long v) {
     if (csp.r_hist < 1) csp.r_hist = 1;
     if (csp.hrange < 1) csp.hrange = 1;
     if (csp.rp < 1) csp.rp = 1;
+    if (csp.eck < 1) csp.eck = 1;
     if (csp.asp_w < 1) csp.asp_w = 1;
     return 1;
 }
