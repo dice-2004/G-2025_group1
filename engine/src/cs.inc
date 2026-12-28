@@ -21,6 +21,7 @@ static struct {
     int ocm, ow_s, ow_o;              // 並べ方: 応手の加点、自分の側と相手の側の形の点の重み
     int ot[P_COUNT];    // 線の形ごとの点 (DEAD..F5)
     int ext5;           // 相手の五を止める節点の延長 (/100)
+    int ec, eck, ecm;   // 案 EC (16.147): 葉の評価の補正。1 = 脅威の組、2 = ずれ × 形、4 = 3x3 と升。0 へ寄せる回数、合計の上限
     int stop_it, max_depth;           // 詰み・負けない手 1 つの反復の後、あと何回で止めるか。反復の最大の深さ
 } csp = {
     .on = 1,
@@ -31,6 +32,7 @@ static struct {
     .hrange = 8192, .ohist = 30, .rp = 64, .rq = 1,
     .ocm = 15, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
+    .ec = 0, .eck = 64, .ecm = 3000,
     .ext5 = 100,
     .stop_it = 1, .max_depth = 99,
 };
@@ -175,7 +177,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(asp_d); CSP(asp_w); CSP(asp_inf);
     CSP(hrange); CSP(ohist); CSP(rp); CSP(rq);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
-    CSP(ext5);
+    CSP(ext5); CSP(ec); CSP(eck); CSP(ecm);
     CSP(stop_it); CSP(max_depth);
     else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
     else return 0;
@@ -939,6 +941,60 @@ static inline void cs_pv_update(int ply, int m) {
 
 // ---------------------------------------------------------------- VCF の読み (§7)
 
+// ---------------------------------------------------------------- 評価の補正 (案 EC)
+static CsRec ec_th[8192], ec_rl[8192], ec_lo[65536];
+
+static inline int ec_b4(int x) { return x > 5 ? 3 : (x + 1) / 2; }
+// 3 つの組の番地 (使わない組は触らない)
+static inline void ec_keys(const Board *b, const CsStack *ss, uint32_t *k) {
+    int S = board_side(b), O = opp_color(S);
+    const __typeof__(b->p4cnt[0][0]) *s = b->p4cnt[S], *o = b->p4cnt[O];
+    int m1 = ss[-1].move > 0 ? ss[-1].move : 0, m2 = ss[-2].move > 0 ? ss[-2].move : 0;
+    uint32_t sd = S == WHITE;
+#define EC3(p) (p[P4_FLEX3] + p[P4_FLEX3_PLUS] + p[P4_FLEX3_2X])
+#define EC4(p) (p[P4_BLOCK4] + p[P4_BLOCK4_PLUS])
+#define EC43(p) (p[P4_BLOCK4_FLEX3] > 3 ? 3 : p[P4_BLOCK4_FLEX3])
+    k[0] = sd | ec_b4(EC3(s)) << 1 | ec_b4(EC3(o)) << 3 | ec_b4(EC4(s)) << 5 | ec_b4(EC4(o)) << 7 | EC43(s) << 9 | EC43(o) << 11;
+    k[1] = sd | (uint32_t)cs_relt[m1 - m2 + NCELL] << 1 | (uint32_t)(ss[-1].p4[O] & 15) << 5 | (uint32_t)(ss[-1].p4[S] & 15) << 9;
+    if (csp.ec & 4) {
+        uint32_t g = 0;
+        for (int dy = -STRIDE; dy <= STRIDE; dy += STRIDE)
+            for (int dx = -1; dx <= 1; dx++) g = g << 2 | (m1 + dy + dx >= 0 && m1 + dy + dx < NCELL ? b->cell[m1 + dy + dx] & 3 : 3);
+        k[2] = (uint32_t)((((uint64_t)g << 11 | (uint32_t)m1 << 1 | sd) * 0x9E3779B97F4A7C15ull) >> 48);
+    }
+}
+static inline float ec_sum(const uint32_t *k, float *part) {
+    float c = 0;
+    const CsRec *r;
+    if (csp.ec & 1) r = &ec_th[k[0]], c += r->d / (r->n + csp.eck);
+    part[0] = c;
+    if (csp.ec & 2) r = &ec_rl[k[1]], c += r->d / (r->n + csp.eck);
+    part[1] = c;
+    if (csp.ec & 4) r = &ec_lo[k[2]], c += r->d / (r->n + csp.eck);
+    return c;
+}
+// 評価 se に足す補正。相手に達四の点がある節点では数えていないので足さない
+static inline int ec_corr(const Board *b, const CsStack *ss, int se) {
+    if (!csp.ec || cs_n(b, opp_color(board_side(b)), P4_FLEX4)) return se;
+    uint32_t k[3] = {0};
+    float part[2];
+    ec_keys(b, ss, k);
+    float c = ec_sum(k, part);
+    se += (int)(c > csp.ecm ? csp.ecm : c < -csp.ecm ? -csp.ecm : c);
+    return se > CS_EV_MAX ? CS_EV_MAX : se < -CS_EV_MAX ? -CS_EV_MAX : se;
+}
+static void ec_learn(const Board *b, const CsStack *ss, int raw, int v, int bound, float w) {
+    if (cs_is_mate(v) || (bound == CS_B_LOWER && v <= raw) || (bound == CS_B_UPPER && v >= raw)) return;
+    uint32_t k[3] = {0};
+    float part[2], x = v - raw;
+    x = x > 4000 ? 4000 : x < -4000 ? -4000 : x;
+    ec_keys(b, ss, k);
+    ec_sum(k, part);
+    if (csp.ec & 1) ec_th[k[0]].d += w * x, ec_th[k[0]].n += w;
+    if (csp.ec & 2) ec_rl[k[1]].d += w * (x - part[0]), ec_rl[k[1]].n += w;
+    if (csp.ec & 4) ec_lo[k[2]].d += w * (x - part[1]), ec_lo[k[2]].n += w;
+}
+
 static int cs_vcf_atk(int alpha, int beta, double d, int ply, int pvNode);
 
 static inline void cs_rec_move(CsStack *ss, const Board *b, int m) {
@@ -1001,10 +1057,11 @@ static int cs_vcf_atk(int alpha, int beta, double d, int ply, int pvNode) {
     int se, best;
     if (hit) {
         se = e.eval != CS_NONE ? e.eval : cs_eval(b);
-        best = se;
-        if (e.value != CS_NONE && (e.bound & (e.value > se ? CS_B_LOWER : CS_B_UPPER))) best = e.value;
+        best = ec_corr(b, ss, se);
+        if (e.value != CS_NONE && (e.bound & (e.value > best ? CS_B_LOWER : CS_B_UPPER))) best = e.value;
     } else {
-        se = best = cs_eval(b);
+        se = cs_eval(b);
+        best = ec_corr(b, ss, se);
     }
     if (best >= beta) {
         if (!hit) cs_tt_store(b->hash, best, se, CS_B_LOWER, -1, CS_DEPTH_EVAL, ply);
@@ -1088,7 +1145,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         if (!tthit && !rootNode) cs_tt_store(b->hash, CS_NONE, se, CS_B_NONE, -1, CS_DEPTH_EVAL, ply);
         // §3.4 高いほうの見切り
         if (!pvNode && d <= csp.fut_d && !cs_is_mate(beta)) {
-            int eval = tthit && ttValue != CS_NONE && (e.bound & (ttValue > se ? CS_B_LOWER : CS_B_UPPER)) ? ttValue : se;
+            int sc = ec_corr(b, ss, se), eval = tthit && ttValue != CS_NONE && (e.bound & (ttValue > sc ? CS_B_LOWER : CS_B_UPPER)) ? ttValue : sc;
             if (eval - csp.fut * d >= beta) return eval;
         }
     }
@@ -1169,6 +1226,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         if (prevMove >= 0) cs.cm[O][prevMove] = (int16_t)bestMove;
     }
     int bound = bestValue >= beta ? CS_B_LOWER : pvNode && bestMove >= 0 ? CS_B_EXACT : CS_B_UPPER;
+    if (csp.ec && !rootNode && !t4 && n) ec_learn(b, ss, ss->staticEval, bestValue, bound, (float)d);
     cs_tt_store(b->hash, bestValue, ss->staticEval, bound, bestMove, cs_floor(d), ply);
     return bestValue;
 }
@@ -1228,6 +1286,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     memset(cs.allC, 0, sizeof cs.allC), memset(cs.allN, 0, sizeof cs.allN), memset(cs.allR, 0, sizeof cs.allR);
     memset(cs.sq, 0, sizeof cs.sq), memset(cs.sh, 0, sizeof cs.sh), memset(cs.rel, 0, sizeof cs.rel);
     memset(cs.cm, -1, sizeof cs.cm);
+    if (csp.ec) memset(ec_th, 0, sizeof ec_th), memset(ec_rl, 0, sizeof ec_rl), memset(ec_lo, 0, sizeof ec_lo);
     cs_cnt_rebuild(b);
     cs.seldepth = 0;
     memset(cs.stack, 0, sizeof cs.stack);
