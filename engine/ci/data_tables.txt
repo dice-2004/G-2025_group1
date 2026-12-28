@@ -12,7 +12,7 @@ policy_data.c	g_policy_p4_op	104	同上
 search.c	D8	64	8 方向の向き (cs.inc、手設計)
 search.c	SKIP_PHASE	80	並列探索で飛ばす深さの表 (手設計)
 search.c	SKIP_SIZE	80	同上
-search.c	csp	136	探索の芯 cs の値 (cs.inc、既定で使用)。学習ではなく、値ごとの由来は docs/CORE_COEF.md
+search.c	csp	148	探索の芯 cs の値 (cs.inc、既定で使用)。学習ではなく、値ごとの由来は docs/CORE_COEF.md
 search.c	mc13	128	手数の上限 3 + 深さ^1.3 の表 (式から計算した値)
 search.c	rs_zero_row	1800	すべて 0 の表 (履歴を使わないときの代わり)
 search.c	rs_zero_tab	27716	同上
