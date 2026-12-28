@@ -48,6 +48,8 @@ static struct {
     int lc, lcd, lcx;
     // 案 RC (16.147): 細かい文脈ごとの成績を、RP + RQ の見積もりとの差で足す。1 = 直前の相手の升 × 升、2 = 2 手前の自分の升 × 升、4 = 盤の脅威の組 × 形。rck = 見積もりを信じる重み
     int rc, rck;
+    // 案 NT (16.147): 切れると見込む節点 (遅い手や、全部外れると見込む節点の手の、すぐ下) で、削りを nt/100 手足す。ntb = そうでない (PV でない) 節点に足す分
+    int nt, ntb;
     int rs, rp;   // 案 RS: 期待との差で数える (1 = 順番、2 = 静的な点の開き)。案 RP: 形ごとに数える (値 = 升の成績を信じる重み)
     // 筋から履歴へ (16.145 3 巡目、既定は 0、%): la = 節点を切った筋で同じ側が後から打つ手に、手順ごとに la% ずつ減らして加点する。
     // df = 全部の手が負けた節点で、相手の筋の升を負けた側の履歴に、df% から同じように減らして加点する
@@ -66,7 +68,7 @@ static struct {
     .ocm = 30, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
     .ext5 = 100,
-    .cf = 0, .cf_div = 25, .cf_mul = 13, .sn = 0, .rr = 0, .ws = 0, .rq = 0, .rw = 0, .rdec = 0, .rdb = 0, .ld = 0, .ldb = 0, .lc = 0, .lcd = 6, .lcx = 100, .rc = 0, .rck = 64, .rh = 0, .rk = 0, .rs = 0, .rp = 0, .la = 0, .df = 0, .oc = 0,
+    .cf = 0, .cf_div = 25, .cf_mul = 13, .sn = 0, .rr = 0, .ws = 0, .rq = 0, .rw = 0, .rdec = 0, .rdb = 0, .ld = 0, .ldb = 0, .lc = 0, .lcd = 6, .lcx = 100, .rc = 0, .rck = 64, .nt = 0, .ntb = 0, .rh = 0, .rk = 0, .rs = 0, .rp = 0, .la = 0, .df = 0, .oc = 0,
     .stop_it = 1, .stop_one = 1, .max_depth = 99,
 };
 
@@ -86,7 +88,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(hb_a); CSP(hb_q); CSP(hb_max); CSP(hrange); CSP(ohist);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5);
-    CSP(cf); CSP(cf_div); CSP(cf_mul); CSP(sn); CSP(rr); CSP(ws); CSP(rq); CSP(rw); CSP(rdec); CSP(rdb); CSP(ld); CSP(ldb); CSP(lc); CSP(lcd); CSP(lcx); CSP(rc); CSP(rck); CSP(rh); CSP(rk); CSP(rs); CSP(rp); CSP(la); CSP(df); CSP(oc);
+    CSP(cf); CSP(cf_div); CSP(cf_mul); CSP(sn); CSP(rr); CSP(ws); CSP(rq); CSP(rw); CSP(rdec); CSP(rdb); CSP(ld); CSP(ldb); CSP(lc); CSP(lcd); CSP(lcx); CSP(rc); CSP(rck); CSP(nt); CSP(ntb); CSP(rh); CSP(rk); CSP(rs); CSP(rp); CSP(la); CSP(df); CSP(oc);
     CSP(stop_it); CSP(stop_one); CSP(max_depth);
     else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
     else return 0;
@@ -252,6 +254,7 @@ typedef struct {
     int8_t p4[3];       // moveP4[黒]、moveP4[白] (等級 P4')
     int staticEval;     // CS_NONE = 評価がない (T4 の節点・根の前)
     int ext5;           // T5 の延長をした
+    int cut;            // 切れると見込む節点 (親が決める)
     int late;           // 根からここまでに、同じ側が打った「遅い手」(1 手以上削った手) の数 (今の手を含む)
 } CsStack;
 
@@ -1332,6 +1335,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
                 double a = csp.rr / 100.0 * ln_(q / all);
                 r -= a > 1 ? 1 : a < -1 ? -1 : a;
             }
+            if ((csp.nt | csp.ntb) && !pvNode) r += (ss->cut ? csp.nt : csp.ntb) / 100.0;
             if (csp.ld) {
                 int g = ss[-1].late - ss[-2].late;
                 r += (csp.ldb - csp.ld * (g > 3 ? 3 : g < -3 ? -3 : g)) / 100.0;
@@ -1351,14 +1355,16 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         if (cs_stat_on) st[2]++;
         int v = 0, full = n == 1;
         cs.pvlen[ply + 1] = 0;
+        ss[1].cut = n > 1 || (!pvNode && !ss->cut);
         if (!full) {
             v = -cs_search(-alpha - 1, -alpha, nd - r, ply + 1, 0);
             if (rrd >= 0 && r > 0 && !c->stop) cs.rrn[rrd][rrq] += 1, cs.rrN[rrd] += 1, cs.rrh[rrd][rrq] += v > alpha, cs.rrH[rrd] += v > alpha;
             if (sd && !c->stop) sd[0]++, sd[1] += v > alpha;
-            if (!c->stop && v > alpha && r > 0) v = -cs_search(-alpha - 1, -alpha, nd, ply + 1, 0);
+            if (!c->stop && v > alpha && r > 0) ss[1].cut = 0, v = -cs_search(-alpha - 1, -alpha, nd, ply + 1, 0);
             if (sd && !c->stop) sd[2] += v > alpha;
             full = pvNode && v > alpha && v < beta;
         }
+        if (pvNode) ss[1].cut = 0;
         if (!c->stop && full) v = -cs_search(-beta, -alpha, nd, ply + 1, pvNode);
         cs_undo_move(b);
         if (c->stop) return 0;
