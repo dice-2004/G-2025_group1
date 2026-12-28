@@ -14,7 +14,8 @@ static struct {
     int on;             // p_cs: 根の下の探索をすべて cs で行うか。1 = 対局で確かめた規則だけ、2 = どの規則でも、0 = 行わない
     int mc_a, mc_b;     // 手数の上限: N = ⌊(mc_a + mc_b·d) / 10⌋
     int lmr_a, lmr_b, r_pv, r_hist;   // 削り (/100): r = lmr_a + lmr_b·ln(d)·ln(n)、PV なら − r_pv。成績の分は − h / r_hist
-    int fut, fut_d;     // 高いほうの見切り: d ≤ fut_d で、静的評価 − fut·d ≥ beta
+    int fut, fut_d, fut_c;     // 高いほうの見切り: d ≤ fut_d で、静的評価 − fut_c − fut·d ≥ beta
+    int r_cx, r_cq;     // 削りを節点で変える (/100): 相手に四 +r_cx、ほかは improving −r_cx、beta に足りない幅が r_cq·d 未満 −r_cx・以上 +r_cx。0 = 使わない
     int asp_d, asp_w, asp_inf;        // 根の窓: 深さ asp_d から、半幅 asp_w、広げた半幅が asp_inf 以上なら無限
     int hrange, ohist;  // 成績の点の範囲 (±hrange)、並べ方に ohist·h / hrange
     int rp, rq;         // 形ごとの成績で、升の成績を信じる重み。直前の 2 手からのずれの成績を足すか (0 = 足さない)
@@ -27,7 +28,7 @@ static struct {
     .on = 1,
     .mc_a = 40, .mc_b = 10,
     .lmr_a = 50, .lmr_b = 90, .r_pv = 100, .r_hist = 4096,
-    .fut = 200, .fut_d = 5,
+    .fut = 200, .fut_d = 5, .fut_c = 0, .r_cx = 0, .r_cq = 200,
     .asp_d = 4, .asp_w = 400, .asp_inf = 3200,
     .hrange = 8192, .ohist = 30, .rp = 64, .rq = 1,
     .ocm = 15, .ow_s = 2, .ow_o = 1,
@@ -173,7 +174,7 @@ static int cs_set_param(const char *name, long v) {
     }
     CSP(mc_a); CSP(mc_b);
     CSP(lmr_a); CSP(lmr_b); CSP(r_pv); CSP(r_hist);
-    CSP(fut); CSP(fut_d);
+    CSP(fut); CSP(fut_d); CSP(fut_c); CSP(r_cx); CSP(r_cq);
     CSP(asp_d); CSP(asp_w); CSP(asp_inf);
     CSP(hrange); CSP(ohist); CSP(rp); CSP(rq);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
@@ -1163,7 +1164,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         // §3.4 高いほうの見切り
         if (!pvNode && d <= csp.fut_d && !cs_is_mate(beta)) {
             int sc = ec_corr(b, ss, se), eval = tthit && ttValue != CS_NONE && (e.bound & (ttValue > sc ? CS_B_LOWER : CS_B_UPPER)) ? ttValue : sc;
-            if (eval - csp.fut * d >= beta) return eval;
+            if (eval - csp.fut_c - csp.fut * d >= beta) return eval;
         }
     }
 
@@ -1177,6 +1178,15 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
     int lim = !rootNode ? (int)((csp.mc_a + csp.mc_b * d) / 10) : CS_MAXMV;   // 手数の上限 (§5.1)
     int doLmr = d >= 2;
     double lnd = doLmr ? ln_(d) : 0;
+    double rcx = 0;
+    if (csp.r_cx && !pvNode) {
+        if (t4) rcx = csp.r_cx;
+        else {
+            if (ss[-2].staticEval != CS_NONE && ss->staticEval > ss[-2].staticEval) rcx -= csp.r_cx;
+            int q = beta - ec_corr(b, ss, ss->staticEval);
+            if (!cs_is_mate(beta) && q >= 0) rcx += q < csp.r_cq * d ? -csp.r_cx : csp.r_cx;
+        }
+    }
 
     int n = 0, bestMove = -1, bestValue = -CS_INF, m;
     int16_t tried[CS_MAXMV];    // 読んだ手 (最後が今の手)
@@ -1189,7 +1199,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         ss->p4[WHITE] = (int8_t)cs_p4(b, WHITE, m);
         double r = 0;
         if (doLmr && n >= 2 + rootNode) {   // §5.3 削り
-            r = (csp.lmr_a + csp.lmr_b * lnd * cs_lnn[n]) / 100.0;
+            r = (csp.lmr_a + csp.lmr_b * lnd * cs_lnn[n] + rcx) / 100.0;
             if (pvNode) r -= csp.r_pv / 100.0;
             r -= (double)cs_hval(b, S, m, ss->p4[S], ss->p4[O]) / csp.r_hist;
             if (r > d - 1) r = d - 1;
