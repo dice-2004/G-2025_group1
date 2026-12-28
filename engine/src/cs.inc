@@ -1349,6 +1349,7 @@ static void cs_iterate(Ctx *c, Board *b, const SearchLimits *lim, SearchResult *
     int prevValue = CS_NONE, decided = 0;
     int maxd = lim->max_depth > 0 ? lim->max_depth : csp.max_depth;
     if (maxd > csp.max_depth) maxd = csp.max_depth;
+    if (maxd > MAX_PLY) maxd = MAX_PLY;   // smp_begun の大きさ
     for (int D = smp_next(c, 1, maxd, SMP_AHEAD_CS); D <= maxd; D = smp_next(c, D, maxd, SMP_AHEAD_CS)) {
         if (D > 2 && lim->soft_ms > 0 && now_ms() - c->t0 >= lim->soft_ms) break;
         // 根の窓: 前の値から下へ wl、上へ wh (CS_INF = 無限)
