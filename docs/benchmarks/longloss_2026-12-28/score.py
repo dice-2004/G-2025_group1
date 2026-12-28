@@ -2,7 +2,7 @@
 """直接の対局の得点を、開局ごとにまとめた誤差で出す。
 
 使い方: score.py 名前=自分の名前 ...   例: score.py len1000000=c2r sw_wd=own h_mc6=own
-games/名前_dev*.jsonl.gz を合わせて数える。両方の色がそろった開局だけを使う。
+games/名前_dev*.jsonl.gz と 名前_fin*.jsonl.gz を合わせて数える。両方の色がそろった開局だけを使う。
 """
 import glob, gzip, json, math, os, sys
 
@@ -10,7 +10,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 for arg in sys.argv[1:]:
     name, me = arg.split("=")
     by_open = {}
-    for path in sorted(glob.glob(f"{here}/games/{name}_dev*.jsonl.gz")):
+    for path in sorted(glob.glob(f"{here}/games/{name}_dev*.jsonl.gz") + glob.glob(f"{here}/games/{name}_fin*.jsonl.gz")):
         for line in gzip.open(path, "rt"):
             g = json.loads(line)
             color = "black" if g["black"] == me else "white"
