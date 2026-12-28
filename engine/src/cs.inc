@@ -23,6 +23,8 @@ static struct {
     int ext5;           // 相手の五を止める節点の延長 (/100)
     int ec, eck, ecm;   // 案 EC (16.147): 葉の評価の補正。1 = 脅威の組、2 = ずれ × 形、4 = 3x3 と升。0 へ寄せる回数、合計の上限
     int cr, cl, cm;     // 候補の範囲 (§4.1): 各石の周りの正方形の半径、直線の長さ、石を囲む長方形を広げる幅 (どれも PAD まで)
+    int rcr, rcl, rcm;  // 根の候補の範囲 (同じ意味)
+    int vq;             // 1 = 葉の四で、ただの四 (P4 = B4) は正方形の中だけ
     int vr, vl;         // 葉の四を探す範囲 (§4.5): 正方形の半径、直線の長さ。vr が PAD を超えれば盤全体
     int stop_it, max_depth;           // 詰み・負けない手 1 つの反復の後、あと何回で止めるか。反復の最大の深さ
 } csp = {
@@ -31,7 +33,7 @@ static struct {
     .lmr_a = 50, .lmr_b = 90, .r_pv = 100, .r_hist = 4096,
     .fut = 200, .fut_d = 5,
     .asp_d = 4, .asp_w = 400, .asp_inf = 3200,
-    .cr = 3, .cl = 4, .cm = 3, .vr = 2, .vl = 4,
+    .cr = 3, .cl = 4, .cm = 3, .rcr = 3, .rcl = 4, .rcm = 3, .vr = 2, .vl = 4,
     .hrange = 8192, .ohist = 30, .rp = 64, .rq = 1,
     .ocm = 15, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
@@ -181,7 +183,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(hrange); CSP(ohist); CSP(rp); CSP(rq);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5); CSP(ec); CSP(eck); CSP(ecm);
-    CSP(cr); CSP(cl); CSP(cm); CSP(vr); CSP(vl);
+    CSP(cr); CSP(cl); CSP(cm); CSP(rcr); CSP(rcl); CSP(rcm); CSP(vq); CSP(vr); CSP(vl);
     CSP(stop_it); CSP(max_depth);
     else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
     else return 0;
@@ -192,8 +194,8 @@ static int cs_set_param(const char *name, long v) {
     if (csp.rp < 1) csp.rp = 1;
     if (csp.eck < 1) csp.eck = 1;
     // 範囲は盤外の番兵の幅まで
-    int *w[] = {&csp.cr, &csp.cl, &csp.cm, &csp.vl};
-    for (int i = 0; i < 4; i++) *w[i] = *w[i] < 0 ? 0 : *w[i] > PAD ? PAD : *w[i];
+    int *w[] = {&csp.cr, &csp.cl, &csp.cm, &csp.rcr, &csp.rcl, &csp.rcm, &csp.vl};
+    for (int i = 0; i < 7; i++) *w[i] = *w[i] < 0 ? 0 : *w[i] > PAD ? PAD : *w[i];
     if (csp.asp_w < 1) csp.asp_w = 1;
     return 1;
 }
@@ -289,6 +291,7 @@ typedef struct {
     uint16_t cnt[NCELL];
     int16_t fb[MAX_MOVES + 16][P4_COUNT];   // [石の数] 禁じ手の形の黒の空点を pat4 の等級ごとに数えた数 (P4' の数 = p4cnt − これ)
     int16_t p43[MAX_MOVES + 16][3];         // [石の数][色] いちばん新しく確かめられた四三の点 (-1 = なし、§4.2)
+    int rootgen;            // 1 = 根の候補を並べている (範囲は rcr・rcl・rcm)
     int nonedge;            // 端から 3 マス以上離れた石の数
     uint32_t mark[NCELL], markgen;
     // 根
@@ -315,7 +318,7 @@ static _Thread_local CsState *cs_cur;
 static const int CS_DIR[4] = {1, STRIDE, 1 - STRIDE, 1 + STRIDE};
 static const int CS_DIDX[4] = {0, 1, 3, 2};
 
-static int cs_offc[124], cs_noffc;
+static int cs_offc[124], cs_noffc, cs_offr[124], cs_noffr;
 static int cs_offvcf[124], cs_noffvcf;
 static int cs_offs_key = -1;     // いまの表を作ったときの範囲
 
@@ -336,9 +339,10 @@ static int cs_offs_make(int *out, int r, int l) {
 static void rs_dump(void);
 #endif
 static void cs_offsets_init(void) {
-    int key = ((csp.cr * 16 + csp.cl) * 16 + (csp.vr > PAD ? 15 : csp.vr)) * 16 + csp.vl;
+    int key = ((((csp.cr * 16 + csp.cl) * 16 + (csp.vr > PAD ? 15 : csp.vr)) * 16 + csp.vl) * 16 + csp.rcr) * 16 + csp.rcl;
     if (cs_offs_key == key) return;
     cs_noffc = cs_offs_make(cs_offc, csp.cr, csp.cl);
+    cs_noffr = cs_offs_make(cs_offr, csp.rcr, csp.rcl);
     cs_noffvcf = cs_offs_make(cs_offvcf, csp.vr > PAD ? PAD : csp.vr, csp.vl);
     cs_offs_key = key;
 #ifdef CS_RSTAT
@@ -455,6 +459,19 @@ static int cs_candidates(const Board *b, int *out) {
         return n;
     }
     int x0, x1, y0, y1;
+    if (cs.rootgen) {
+        board_area(b, csp.rcm, &x0, &x1, &y0, &y1);
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++) {
+                int q = to_pos(x, y);
+                if (b->cell[q] != EMPTY) continue;
+                for (int i = 0; i < cs_noffr; i++) {
+                    int c = b->cell[q + cs_offr[i]];
+                    if (c == BLACK || c == WHITE) { out[n++] = q; break; }
+                }
+            }
+        return n;
+    }
     board_area(b, csp.cm, &x0, &x1, &y0, &y1);
     for (int y = y0; y <= y1; y++) {
         int q = to_pos(x0, y);
@@ -860,6 +877,7 @@ static void cs_pick_gen_vcf(CsPicker *pk, Board *b) {
     for (int i = 0; i < cs_noffvcf; i++) {
         int x = last + cs_offvcf[i];
         if (b->cell[x] != EMPTY || cs_p4(b, S, x) < pk->vthr || x == pk->tt) continue;
+        if (csp.vq && cs_p4(b, S, x) == P4_BLOCK4 && (abs(pos_x(x) - pos_x(last)) > csp.vr || abs(pos_y(x) - pos_y(last)) > csp.vr)) continue;
         pk->key[k++] = cs_key(cs_table_score(b, S, O, x), x);
     }
     pk->n = k;
@@ -1418,7 +1436,9 @@ static void cs_iterate(Ctx *c, Board *b, const SearchLimits *lim, SearchResult *
     cs.rootDone = 0;
     cs.rootPass = 0;
     for (int p = 0; p < NCELL; p++) cs.rootidx[p] = -1;
+    cs.rootgen = 1;
     cs_root_candidates(b);
+    cs.rootgen = 0;
     if (cs.nroot == 0) {
         // 禁じ手でない空点もない (黒番で残りがすべて本当の禁じ手): 番地の昇順で最初の空点。どれでも負けなので読まない
         for (int y = 0; y < b->size; y++)
