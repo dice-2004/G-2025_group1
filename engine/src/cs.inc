@@ -315,6 +315,25 @@ static int cs_offs_ok;
 
 // 数える物 (§10、G2_CS_STAT=1)
 static int cs_stat_on;
+
+// 根の読みの記録 (環境変数 G2_RLOG = 置き場所のディレクトリ。無ければ何もしない。探索は変えない)。1 プロセスに 1 ファイル
+//   G 石の数 着手の列 (x,y;x,y…)  … 1 手の読みの始まり
+//   P 深さ 前の値 下の幅 上の幅 (-1 = 無限) 値 外れ (-1 下 / 0 収まり / 1 上 / 9 途中で切れた) ノード数 先頭の手 x,y この読みで終えた手の数/根の手の数
+//   E 止めた理由 (soft 時間の目安 / hard 途中で切れた / mate 詰み / one 負けない手が 1 つ / maxd / forced 読まない) 終えた深さ 値 手 x,y ノード数 ミリ秒
+static FILE *cs_rlog(void) {
+    static FILE *f;
+    static int tried;
+    if (!tried) {
+        tried = 1;
+        const char *d = getenv("G2_RLOG");
+        if (d && *d) {
+            char p[512];
+            snprintf(p, sizeof p, "%s/%.0f_%lx.txt", d, now_ms() * 1000, (unsigned long)(size_t)&p);
+            f = fopen(p, "a");
+        }
+    }
+    return f;
+}
 static long cs_st[2][32][5];    // [PV/PV でない][⌊d⌋][入った, 手を回した, 読んだ手, beta 切り, 1 手目で beta 切り]
 static long cs_st_ds[4][4][4][3];  // [それまでの遅い手の数][手の順番][残りの深さ][削って読んだ, 上に出た, 読み直しでも上]
 static long cs_st_lc;
@@ -1542,7 +1561,13 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     res->move = cs.root[0].pos;
     res->score = 0;
     res->reason = "cs";
-
+    FILE *rlog = cs_rlog();
+    const char *why = "maxd";
+    if (rlog) {
+        fprintf(rlog, "G %d", b->nmoves);
+        for (int i = 0; i < b->nmoves; i++) fprintf(rlog, "%c%d,%d", i ? ';' : ' ', pos_x(b->moves[i]), pos_y(b->moves[i]));
+        fprintf(rlog, "\n");
+    }
 
     // 五を作る手・五を防げる手が 1 つだけ: 読まずに指す
     int S = board_side(b), O = opp_color(S);
@@ -1551,6 +1576,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
         res->pvlen = 1;
         res->score = b->p4cnt[S][P4_FIVE] ? cs_mate_in(1) : b->p4cnt[O][P4_FIVE] == 1 && board_is_five(b, res->move, O) ? cs_eval(b) : cs_mated_in(2);
         res->ms = (int)(now_ms() - c->t0);
+        if (rlog) fprintf(rlog, "E forced 0 %d %d,%d 0 %d\n", res->score, pos_x(res->move), pos_y(res->move), res->ms), fflush(rlog);
         return;
     }
 
@@ -1558,7 +1584,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     int maxd = lim->max_depth > 0 ? lim->max_depth : csp.max_depth;
     if (maxd > csp.max_depth) maxd = csp.max_depth;
     for (int D = 2; D <= maxd; D++) {
-        if (D > 2 && lim->soft_ms > 0 && now_ms() - c->t0 >= lim->soft_ms) break;
+        if (D > 2 && lim->soft_ms > 0 && now_ms() - c->t0 >= lim->soft_ms) { why = "soft"; break; }
         if (csp.rdec && D > 2) {   // 古い数えを薄める
             float f = csp.rdec / 100.0f, *t[2] = {&cs.rh2[0][0].d, &cs.rp2[0][0][0].d};
             size_t k[2] = {sizeof cs.rh2 / sizeof(float), sizeof cs.rp2 / sizeof(float)};
@@ -1574,6 +1600,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
             if (alpha < -CS_INF) alpha = -CS_INF;
             if (beta > CS_INF) beta = CS_INF;
             cs.rootPass++;
+            long n0 = c->nodes;
             v = cs_search(alpha, beta, D, 0, 1);
             if (c->stop) {
                 // 途中で止まった: この読みで 1 手でも終えていれば、まだ読んでいない手の値は「なし」。1 手も終えていなければ前の値のまま
@@ -1590,6 +1617,12 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
                 cs.root[j + 1] = t;
             }
             for (int i = 0; i < cs.nroot; i++) cs.rootidx[cs.root[i].pos] = i;
+            if (rlog) {
+                int k = 0;
+                for (int i = 0; i < cs.nroot; i++) k += cs.root[i].pass == cs.rootPass;
+                fprintf(rlog, "P %d %d %d %d %d %d %ld %d,%d %d/%d\n", D, prevValue == CS_NONE ? 0 : prevValue, alpha <= -CS_INF ? -1 : wl, beta >= CS_INF ? -1 : wh, v,
+                        c->stop ? 9 : v <= alpha && alpha > -CS_INF ? -1 : v >= beta && beta < CS_INF ? 1 : 0, c->nodes - n0, pos_x(cs.root[0].pos), pos_y(cs.root[0].pos), k, cs.nroot);
+            }
             if (c->stop) break;
             // 外れた側だけ半幅を 2 倍 (asp_inf 以上か、詰みの値なら無限)
             if (v <= alpha && alpha > -CS_INF) wl = wl * 2 >= csp.asp_inf || cs_is_mate(v) ? CS_INF : wl * 2;
@@ -1605,6 +1638,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
                 res->pvlen = r0->pvlen;
                 memcpy(res->pv, r0->pv, sizeof(int) * r0->pvlen);
             }
+            why = "hard";
             break;
         }
         CsRootMove *best = &cs.root[0];
@@ -1628,8 +1662,9 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
         }
         // 詰み、または負けない手が 1 つだけの反復が続いたら、あと stop_it 回で止める (崩れたら数え直す)
         decided = cs_is_mate(best->score) || (csp.stop_one && nonlosing == 1) ? decided + 1 : 0;
-        if (decided > csp.stop_it) break;
+        if (decided > csp.stop_it) { why = cs_is_mate(best->score) ? "mate" : "one"; break; }
     }
+    if (rlog) fprintf(rlog, "E %s %d %d %d,%d %ld %d\n", why, res->depth, res->score, pos_x(res->move), pos_y(res->move), c->nodes, (int)(now_ms() - c->t0)), fflush(rlog);
     res->nodes = c->nodes;
     res->seldepth = cs.seldepth;
     res->ms = (int)(now_ms() - c->t0);
