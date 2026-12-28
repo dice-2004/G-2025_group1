@@ -22,6 +22,8 @@ static struct {
     int ot[P_COUNT];    // 線の形ごとの点 (DEAD..F5)
     int ext5;           // 相手の五を止める節点の延長 (/100)
     int ec, eck, ecm;   // 案 EC (16.147): 葉の評価の補正。1 = 脅威の組、2 = ずれ × 形、4 = 3x3 と升。0 へ寄せる回数、合計の上限
+    int cr, cl, cm;     // 候補の範囲 (§4.1): 各石の周りの正方形の半径、直線の長さ、石を囲む長方形を広げる幅 (どれも PAD まで)
+    int vr, vl;         // 葉の四を探す範囲 (§4.5): 正方形の半径、直線の長さ。vr が PAD を超えれば盤全体
     int stop_it, max_depth;           // 詰み・負けない手 1 つの反復の後、あと何回で止めるか。反復の最大の深さ
 } csp = {
     .on = 1,
@@ -29,6 +31,7 @@ static struct {
     .lmr_a = 50, .lmr_b = 90, .r_pv = 100, .r_hist = 4096,
     .fut = 200, .fut_d = 5,
     .asp_d = 4, .asp_w = 400, .asp_inf = 3200,
+    .cr = 3, .cl = 4, .cm = 3, .vr = 2, .vl = 4,
     .hrange = 8192, .ohist = 30, .rp = 64, .rq = 1,
     .ocm = 15, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
@@ -178,6 +181,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(hrange); CSP(ohist); CSP(rp); CSP(rq);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5); CSP(ec); CSP(eck); CSP(ecm);
+    CSP(cr); CSP(cl); CSP(cm); CSP(vr); CSP(vl);
     CSP(stop_it); CSP(max_depth);
     else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
     else return 0;
@@ -187,6 +191,9 @@ static int cs_set_param(const char *name, long v) {
     if (csp.hrange < 1) csp.hrange = 1;
     if (csp.rp < 1) csp.rp = 1;
     if (csp.eck < 1) csp.eck = 1;
+    // 範囲は盤外の番兵の幅まで
+    int *w[] = {&csp.cr, &csp.cl, &csp.cm, &csp.vl};
+    for (int i = 0; i < 4; i++) *w[i] = *w[i] < 0 ? 0 : *w[i] > PAD ? PAD : *w[i];
     if (csp.asp_w < 1) csp.asp_w = 1;
     return 1;
 }
@@ -308,29 +315,36 @@ static _Thread_local CsState *cs_cur;
 static const int CS_DIR[4] = {1, STRIDE, 1 - STRIDE, 1 + STRIDE};
 static const int CS_DIDX[4] = {0, 1, 3, 2};
 
-static int cs_off56[56];
-static int cs_offvcf[40], cs_noffvcf;
-static int cs_offs_ok;
+static int cs_offc[124], cs_noffc;
+static int cs_offvcf[124], cs_noffvcf;
+static int cs_offs_key = -1;     // いまの表を作ったときの範囲
 
-static void cs_offsets_init(void) {
-    if (cs_offs_ok) return;
+// 半径 r の正方形 + 8 方向に l マスの直線。dy の昇順、同じ dy は dx の昇順
+static int cs_offs_make(int *out, int r, int l) {
     int n = 0;
-    for (int dy = -3; dy <= 3; dy++)
-        for (int dx = -3; dx <= 3; dx++)
-            if (dx || dy) cs_off56[n++] = dy * STRIDE + dx;
-    static const int D8[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, -1}, {1, -1}, {-1, 1}};
-    for (int k = 0; k < 8; k++) cs_off56[n++] = 4 * D8[k][1] * STRIDE + 4 * D8[k][0];
-    // VCF の攻めの手の範囲 (§4.5): 5x5 + 直線 4 マス。dy の昇順、同じ dy は dx の昇順
-    n = 0;
-    for (int dy = -4; dy <= 4; dy++)
-        for (int dx = -4; dx <= 4; dx++) {
+    for (int dy = -PAD; dy <= PAD; dy++)
+        for (int dx = -PAD; dx <= PAD; dx++) {
             if (!dx && !dy) continue;
-            int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-            int in5 = ax <= 2 && ay <= 2, line = (dx == 0 || dy == 0 || ax == ay);
-            if (in5 || line) cs_offvcf[n++] = dy * STRIDE + dx;
+            int ax = abs(dx), ay = abs(dy), m = ax > ay ? ax : ay;
+            int line = dx == 0 || dy == 0 || ax == ay;
+            if (m <= r || (line && m <= l)) out[n++] = dy * STRIDE + dx;
         }
-    cs_noffvcf = n;
-    cs_offs_ok = 1;
+    return n;
+}
+
+#ifdef CS_RSTAT
+static void rs_dump(void);
+#endif
+static void cs_offsets_init(void) {
+    int key = ((csp.cr * 16 + csp.cl) * 16 + (csp.vr > PAD ? 15 : csp.vr)) * 16 + csp.vl;
+    if (cs_offs_key == key) return;
+    cs_noffc = cs_offs_make(cs_offc, csp.cr, csp.cl);
+    cs_noffvcf = cs_offs_make(cs_offvcf, csp.vr > PAD ? PAD : csp.vr, csp.vl);
+    cs_offs_key = key;
+#ifdef CS_RSTAT
+    static int reg;
+    if (!reg) reg = 1, atexit(rs_dump);
+#endif
 }
 
 static inline int cs_edge_far(const Board *b, int p) {
@@ -339,7 +353,7 @@ static inline int cs_edge_far(const Board *b, int p) {
 }
 
 static inline void cs_cnt_add(int p, int delta) {
-    for (int i = 0; i < 56; i++) cs.cnt[p + cs_off56[i]] += (uint16_t)delta;
+    for (int i = 0; i < cs_noffc; i++) cs.cnt[p + cs_offc[i]] += (uint16_t)delta;
 }
 
 // 着手の後に、禁じ手の形の黒の空点の数を差分で直す (変わった空点は盤の取り消しの記録にある。石のあるマスの pidx は置く前のまま)
@@ -441,7 +455,7 @@ static int cs_candidates(const Board *b, int *out) {
         return n;
     }
     int x0, x1, y0, y1;
-    board_area(b, 3, &x0, &x1, &y0, &y1);
+    board_area(b, csp.cm, &x0, &x1, &y0, &y1);
     for (int y = y0; y <= y1; y++) {
         int q = to_pos(x0, y);
         for (int x = x0; x <= x1; x++, q++)
@@ -836,6 +850,13 @@ static void cs_pick_gen_vcf(CsPicker *pk, Board *b) {
         if (b->cell[b->moves[i]] == S) { last = b->moves[i]; break; }
     if (last < 0) return;
     int k = 0;
+    if (csp.vr > PAD) {
+        for (int y = 0; y < b->size; y++)
+            for (int x = to_pos(0, y), e = x + b->size; x < e; x++)
+                if (b->cell[x] == EMPTY && cs_p4(b, S, x) >= pk->vthr && x != pk->tt) pk->key[k++] = cs_key(cs_table_score(b, S, O, x), x);
+        pk->n = k;
+        return;
+    }
     for (int i = 0; i < cs_noffvcf; i++) {
         int x = last + cs_offvcf[i];
         if (b->cell[x] != EMPTY || cs_p4(b, S, x) < pk->vthr || x == pk->tt) continue;
@@ -1012,6 +1033,58 @@ static void ec_learn(const Board *b, const CsStack *ss, int raw, int v, int boun
     if (csp.ec & 4) cs.ec_lo[k[2]].d += w * (x - part[1]), cs.ec_lo[k[2]].n += w;
 }
 
+#ifdef CS_RSTAT
+// 範囲の測定: 手を「いちばん近い石までの距離」と「直線でいちばん近い石までの距離」で分けて数える
+static struct { long gen, tried, up, cut, nodes; } rs_main[4][3][7][6][2], rs_vcf[2][16][2][4];
+static long rs_nodes[4][3];
+static int rs_cheb(const Board *b, int p) {
+    for (int r = 1; r <= PAD; r++)
+        for (int dy = -r; dy <= r; dy++)
+            for (int dx = -r; dx <= r; dx += (dy == -r || dy == r) ? 1 : 2 * r) {
+                int c = b->cell[p + dy * STRIDE + dx];
+                if (c == BLACK || c == WHITE) return r;
+            }
+    return 6;
+}
+static int rs_line(const Board *b, int p) {
+    static const int D[8] = {1, -1, STRIDE, -STRIDE, STRIDE + 1, -STRIDE - 1, STRIDE - 1, 1 - STRIDE};
+    for (int r = 1; r <= PAD; r++)
+        for (int k = 0; k < 8; k++) {
+            int c = b->cell[p + r * D[k]];
+            if (c == BLACK || c == WHITE) return r;
+        }
+    return 0;
+}
+static int rs_out(const Board *b, int p) {   // 石を囲む長方形を 3 マス広げた範囲の外か
+    int x0, x1, y0, y1;
+    board_area(b, 3, &x0, &x1, &y0, &y1);
+    int x = pos_x(p), y = pos_y(p);
+    return x < x0 || x > x1 || y < y0 || y > y1;
+}
+static int rs_ph(const Board *b) { return b->nmoves < 12 ? 0 : b->nmoves < 20 ? 1 : b->nmoves < 32 ? 2 : 3; }
+static int rs_db(double d) { return d < 4 ? 0 : d < 8 ? 1 : 2; }
+static void rs_dump(void) {
+    const char *f = getenv("G2_CS_RSTAT");
+    FILE *o = f ? fopen(f, "a") : NULL;
+    if (!o) return;
+    for (int a = 0; a < 4; a++)
+        for (int d = 0; d < 3; d++) {
+            fprintf(o, "N,%d,%d,%ld\n", a, d, rs_nodes[a][d]);
+            for (int c = 0; c < 7; c++)
+                for (int l = 0; l < 6; l++)
+                    for (int u = 0; u < 2; u++)
+                        if (rs_main[a][d][c][l][u].gen || rs_main[a][d][c][l][u].tried)
+                            fprintf(o, "M,%d,%d,%d,%d,%d,%ld,%ld,%ld,%ld,%ld\n", a, d, c, l, u, rs_main[a][d][c][l][u].gen, rs_main[a][d][c][l][u].tried, rs_main[a][d][c][l][u].up, rs_main[a][d][c][l][u].cut, rs_main[a][d][c][l][u].nodes);
+        }
+    for (int k = 0; k < 2; k++)
+        for (int c = 0; c < 16; c++)
+            for (int l = 0; l < 2; l++)
+                for (int q = 0; q < 4; q++)
+                    if (rs_vcf[k][c][l][q].tried) fprintf(o, "V,%d,%d,%d,%d,%ld,%ld,%ld\n", k, c, l, q, rs_vcf[k][c][l][q].tried, rs_vcf[k][c][l][q].up, rs_vcf[k][c][l][q].nodes);
+    fclose(o);
+}
+#endif
+
 static int cs_vcf_atk(int alpha, int beta, double d, int ply, int pvNode);
 
 static inline void cs_rec_move(CsStack *ss, const Board *b, int m) {
@@ -1095,10 +1168,25 @@ static int cs_vcf_atk(int alpha, int beta, double d, int ply, int pvNode) {
     int bestMove = -1, m;
     while ((m = cs_next(&pk, b)) >= 0) {
         cs_rec_move(ss, b, m);
+#ifdef CS_RSTAT
+        int rc = 0, rl = 0, rq = 0;
+        long rn = c->nodes;
+        if (pk.stage != CS_ST_T5)
+            for (int i = b->nmoves - 1; i >= 0; i--)
+                if (b->cell[b->moves[i]] == S) {
+                    int ax = abs(pos_x(b->moves[i]) - pos_x(m)), ay = abs(pos_y(b->moves[i]) - pos_y(m));
+                    rc = ax > ay ? ax : ay, rl = !ax || !ay || ax == ay;
+                    rq = cs_p4(b, S, m) == P4_BLOCK4 ? 0 : cs_p4(b, S, m) == P4_BLOCK4_PLUS ? 1 : cs_p4(b, S, m) == P4_BLOCK4_FLEX3 ? 2 : 3;
+                    break;
+                }
+#endif
         cs_tt_prefetch(b->hash ^ board_zobrist(S, m));
         cs_do_move(b, m);
         int v = -cs_vcf_def(-beta, -alpha, d - 1, ply + 1, pvNode);
         cs_undo_move(b);
+#ifdef CS_RSTAT
+        if (rc) rs_vcf[d < -1][rc][rl][rq].tried++, rs_vcf[d < -1][rc][rl][rq].up += v > alpha, rs_vcf[d < -1][rc][rl][rq].nodes += c->nodes - rn;
+#endif
         if (c->stop) return 0;
         if (v > best) {
             best = v;
@@ -1195,6 +1283,11 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
             if (r > d - 1) r = d - 1;
             if (r < 0) r = 0;
         }
+#ifdef CS_RSTAT
+        long rn = c->nodes;
+        int rc = 0, rl = 0, ro = 0, rp = rs_ph(b), rd = rs_db(d);
+        if (pk.stage == CS_ST_NORMAL) rc = rs_cheb(b, m), rl = rs_line(b, m), ro = rs_out(b, m), rs_main[rp][rd][rc][rl][ro].tried++;
+#endif
         cs_tt_prefetch(b->hash ^ board_zobrist(S, m));
         cs_do_move(b, m);
         int v = 0, full = n == 1;
@@ -1207,6 +1300,13 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         if (!c->stop && full) v = -cs_search(-beta, -alpha, newDepth, ply + 1, pvNode);
         cs_undo_move(b);
         if (c->stop) return 0;
+#ifdef CS_RSTAT
+        if (rc) {
+            rs_main[rp][rd][rc][rl][ro].nodes += c->nodes - rn;
+            if (v > alpha) rs_main[rp][rd][rc][rl][ro].up++;
+            if (v >= beta) rs_main[rp][rd][rc][rl][ro].cut++;
+        }
+#endif
         // §2.1 根の手の結果
         if (rootNode) {
             CsRootMove *rm = &cs.root[cs.rootidx[m]];
@@ -1232,6 +1332,13 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         }
     }
 
+#ifdef CS_RSTAT
+    if (pk.stage == CS_ST_NORMAL && pk.gen) {
+        int rp = rs_ph(b), rd = rs_db(d);
+        rs_nodes[rp][rd]++;
+        for (int i = 0; i < pk.n; i++) { int x = cs_key_pos(pk.key[i]); rs_main[rp][rd][rs_cheb(b, x)][rs_line(b, x)][rs_out(b, x)].gen++; }
+    }
+#endif
     // §3.6 回し終わった後
     if (n == 0) {
         bestValue = t5 ? cs_mated_in(ply + 2) : cs_mated_in(ply + 4);
