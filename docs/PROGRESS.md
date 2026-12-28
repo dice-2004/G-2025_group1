@@ -98,7 +98,8 @@
 - 確かめ: GitHub の計算機・gcc の最適化の違い・clang で同じ木。わざと壊した変更 (重みの読み込み、新しい表とバイナリ、7 手目のブック、policy を既定で有効、見切りの幅の変更、ブックの表引きの破壊) はすべて落ちた。
   この確かめで、ブックが全部引けなくなっても `check_book.py` が通る穴を見つけて直した。エンジンのソースと既定の木は変えていない。
 - 決まり: 既定の木を意図して変える PR は、`make -C engine tree-update` で `engine/ci/expected_tree.txt` を同じ PR で更新する。機械で確かめられない決まりの一覧は `engine/ci/README.md`。
-- 次: ルールセット protect-claude-dev に必須の検査 `g2-check` を足す (dice の操作)。足した後は、検査を通っていないコミットを claude/dev に直接 push できない (記録だけの変更も PR から入れる)。
+- 済み (2026-12-28): dice がルールセット protect-claude-dev に必須の検査 `g2-check` を足した。API で確かめた: 有効、対象は claude/dev、検査の提供元は GitHub Actions、
+  「ブランチが最新であること」と人の承認は必須でない、force push と削除は禁止、迂回できる人・アプリなし。検査を通っていないコミットは claude/dev に直接 push できない (記録だけの変更も PR から入れる)。
 
 ## 2026-12-27 記録の分割: THINKING_LOG と PROGRESS を月ごとのファイルに分けた (本文はそのまま)
 - やったこと: docs/THINKING_LOG.md (約 1 MB) の本文を `THINKING_LOG_2026-11.md`・`_2026-12a.md`〜`_2026-12d.md` に移し、THINKING_LOG.md は案ごとの結論の一覧 (約 34 KB) にした。節の番号は変えていない。12 月だけで約 980 KB あり、GitHub が整形して表示できる大きさを超えるので 4 つに分けた。PROGRESS.md も 12/16 までの分を `PROGRESS_*.md` に移した。
