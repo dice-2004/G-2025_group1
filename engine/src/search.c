@@ -2258,7 +2258,7 @@ moves_loop:
 #include "ns.inc"
 #include "rs.inc"
 #include "rc.inc"
-#include "cs.inc"   // 新しい探索の芯 cs (p_cs = 1、既定 0)
+#include "cs.inc"   // 探索の芯 cs (p_cs = 1、既定)
 static int jb_best[MAX_PLY], jb_n;   // 案 JB: 主スレッドの反復ごとの最善手 (root_duel の候補)
 #define RS_NODE (sp.rc ? rc_pvs : rs_pvs)   // 根の下の探索: rc (芯を作り直した探索、p_rc) か rs
 

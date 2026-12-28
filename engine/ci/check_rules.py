@@ -44,11 +44,12 @@ libc_start_main cxa_finalize stack_chk_fail gmon_start ITM_deregisterTMCloneTabl
 ALLOWED_LIBS = {"libc.so.6", "libpthread.so.0"}
 
 # 既定で無効と決めた学習済みの表: (名前, ファイル, 表の定義を見つける正規表現, 有効にする設定, 有効にして比べる深さ)
+# 手の並べ方などの表は前の芯 (cs=0) の部品なので、有効にして比べるときは cs=0 にする
 LEARNED_OFF = [
-    ("手の並べ方の重み (policy_data.c)", "policy_data.c", r"g_policy_\w+(?:\[\d+\])+ = (\{.*?\});", "policy=1", 8),
+    ("手の並べ方の重み (policy_data.c)", "policy_data.c", r"g_policy_\w+(?:\[\d+\])+ = (\{.*?\});", "cs=0,policy=1", 8),
     ("空点の値の補正 (eval_table.c)", "eval_table.c", r"\{\d+, \d+, (-?\d+)\}", "table=1", 8),
-    ("脅威の速さの比べ (eval.c race)", "eval.c", r"\.race_(?:own|opp) = (\{.*?\})", "race=1", 8),
-    ("静かな手の並べ方 (search.c QFIT)", "search.c", r"QFIT_(?:ME|OP)\[P4_COUNT\] = (\{.*?\});", "rs=0,qfit=64", 5),
+    ("脅威の速さの比べ (eval.c race)", "eval.c", r"\.race_(?:own|opp) = (\{.*?\})", "cs=0,race=1", 8),
+    ("静かな手の並べ方 (search.c QFIT)", "search.c", r"QFIT_(?:ME|OP)\[P4_COUNT\] = (\{.*?\});", "cs=0,rs=0,qfit=64", 5),
 ]
 
 
@@ -206,7 +207,8 @@ def check_learned(tmp, exe):
     base = tree(exe)
     if len(base) != sum(1 for line in open(POSITIONS) if line.strip()):
         return ["g2-test speed の出力を読めない"]
-    if tree(spoiled) != base:
+    # 前の芯 (cs=0) は既定では動かないが、コードには残るので、そちらが使っていないことも見る
+    if tree(spoiled) != base or tree(spoiled, "cs=0") != tree(exe, "cs=0"):
         bad.append("既定の探索が、既定で無効と決めた学習済みの表 (%s) のどれかを使っている。既定で有効にする前にコーディネーターに伝え、"
                    "認められたら check_rules.py の LEARNED_OFF から外す" % "、".join(t for t, *_ in LEARNED_OFF))
     for title, _, _, params, depth in LEARNED_OFF:

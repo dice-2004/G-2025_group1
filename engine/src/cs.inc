@@ -1,4 +1,4 @@
-// cs.inc: 新しく独立した α-β 探索の芯 cs (p_cs = 1、既定は 0 = 使わない)。search.c が rc.inc の後に #include する。
+// cs.inc: 新しく独立した α-β 探索の芯 cs (p_cs = 1、既定。0 = 前の芯 rs)。search.c が rc.inc の後に #include する。
 //
 // 骨組みは docs/CORE_SPEC.md、係数と部品ごとの式は docs/CORE_COEF.md (G2 の測定から決めた値。食い違えばこちらを取る)。
 // この 2 つと G2 のソースだけから書いた (外部のエンジンのコードは見ていない)。
@@ -23,7 +23,7 @@ static struct {
     int ext5;           // 相手の五を止める節点の延長 (/100)
     int stop_it, max_depth;           // 詰み・負けない手 1 つの反復の後、あと何回で止めるか。反復の最大の深さ
 } csp = {
-    .on = 0,
+    .on = 1,
     .mc_a = 40, .mc_b = 10,
     .lmr_a = 50, .lmr_b = 90, .r_pv = 100, .r_hist = 4096,
     .fut = 200, .fut_d = 5,
