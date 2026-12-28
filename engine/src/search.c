@@ -234,7 +234,7 @@ void search_set_threads(int n) {
 // 新しい対局: 置換表は局面のハッシュで引くので前の対局の内容も正しいまま使える (消さない)。
 // 全体を消すと 128MB の確保直後は数百 ms かかる (ページの割り当て) ので、ルールや評価が変わった時だけ消す
 static void rs_sv_clear(void);   // 案 SV (rs.inc)
-static int cs_tt_use(void);     // 芯 cs を使う設定 (p_cs = 1) なら、cs の置換表だけを用意して 1 を返す (cs.inc)
+static int cs_tt_use(void);     // 芯 cs を使う規則と設定なら、cs の置換表だけを用意して 1 を返す (cs.inc)
 void search_new_game(void) {
     if (!cs_tt_use()) tt_alloc();
     for (int i = 0; i < MAX_THREADS; i++) memset(ctxs[i].history, 0, sizeof ctxs[i].history), memset(ctxs[i].ph, 0, sizeof ctxs[i].ph);
@@ -2258,7 +2258,7 @@ moves_loop:
 #include "ns.inc"
 #include "rs.inc"
 #include "rc.inc"
-#include "cs.inc"   // 探索の芯 cs (p_cs = 1、既定)
+#include "cs.inc"   // 探索の芯 cs (p_cs = 1、既定: 規則で選ぶ)
 static int jb_best[MAX_PLY], jb_n;   // 案 JB: 主スレッドの反復ごとの最善手 (root_duel の候補)
 #define RS_NODE (sp.rc ? rc_pvs : rs_pvs)   // 根の下の探索: rc (芯を作り直した探索、p_rc) か rs
 
@@ -3218,6 +3218,7 @@ static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *re
         pol_rule = b->rule.forbid_33 * 4 + b->rule.forbid_44 * 2 + b->rule.forbid_overline;
     }
     rs_fast_init();
+    search_set_rule(&b->rule);
     if (!cs_tt_use()) {
         tt_alloc();
         tt_used = 1;
@@ -3245,7 +3246,7 @@ static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *re
         res->reason = "center";
         return;
     }
-    if (csp.on) {   // p_cs = 1: 根の下の探索をすべて cs で行う (根の詰み探索も呼ばない。cs がもう知っていることしか見つけないため、THINKING_LOG 16.147 案 VC)
+    if (cs_active) {   // 根の下の探索をすべて cs で行う (根の詰み探索も呼ばない。cs がもう知っていることしか見つけないため、THINKING_LOG 16.147 案 VC)
         cs_root(b, lim, res);
         return;
     }

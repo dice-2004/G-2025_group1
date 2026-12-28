@@ -26,6 +26,7 @@ static int ensure_tables(void) {
     if (tables_rule == rule_code) return 0;
     rule = rule_from_gomocup(rule_code);
     pattern_init(&rule);
+    search_set_rule(&rule);
     tss_clear();
     fvcf_clear();
     search_clear_tt();

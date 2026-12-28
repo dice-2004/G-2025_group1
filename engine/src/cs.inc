@@ -1,4 +1,4 @@
-// cs.inc: 新しく独立した α-β 探索の芯 cs (p_cs = 1、既定。0 = 前の芯 rs)。search.c が rc.inc の後に #include する。
+// cs.inc: 新しく独立した α-β 探索の芯 cs (p_cs = 1、既定: 規則で選ぶ。0 = いつも前の芯 rs、2 = いつも cs)。search.c が rc.inc の後に #include する。
 //
 // 骨組みは docs/CORE_SPEC.md、係数と部品ごとの式は docs/CORE_COEF.md (G2 の測定から決めた値。食い違えばこちらを取る)。
 // この 2 つと G2 のソースだけから書いた (外部のエンジンのコードは見ていない)。
@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------- 調整値 (CORE_COEF.md §2)
 
 static struct {
-    int on;             // p_cs: 1 = 根の下の探索をすべて cs で行う
+    int on;             // p_cs: 根の下の探索をすべて cs で行うか。1 = 対局で確かめた規則だけ、2 = どの規則でも、0 = 行わない
     int mc_a, mc_b;     // 手数の上限: N = ⌊(mc_a + mc_b·d) / 10⌋
     int lmr_a, lmr_b, r_pv, r_hist;   // 削り (/100): r = lmr_a + lmr_b·ln(d)·ln(n)、PV なら − r_pv。成績の分は − h / r_hist
     int fut, fut_d;     // 高いほうの見切り: d ≤ fut_d で、静的評価 − fut·d ≥ beta
@@ -123,9 +123,20 @@ static void cs_tt_alloc(void) {
     cs_tt_mb = tt_mb;
 }
 
+static int cs_active;           // いまの規則で cs を使うか
+static Rule cs_rule;            // いまの規則 (search_set_rule で受け取る)
+static int cs_rule_ok;
+
+// 規則 r でこの芯を使うか。自由 (六以上も勝ち) では前の芯に負けた (THINKING_LOG 16.147)。禁じ手が一部だけの授業の規則は対局で確かめていない
+static int cs_wanted(const Rule *r) {
+    if (csp.on != 1) return csp.on > 1;
+    if (rule_has_forbidden(r)) return r->forbid_33 && r->forbid_44 && r->forbid_overline;   // 連珠
+    return r->black_exact_five && r->white_exact_five;                                      // 標準 (ちょうど五)
+}
+
 // 使うほうの置換表だけを持つ (両方を持つと max_memory を超える)
 static int cs_tt_use(void) {
-    if (!csp.on) {
+    if (!cs_active) {
         free(cs_tt);
         cs_tt = NULL;
         return 0;
@@ -137,13 +148,26 @@ static int cs_tt_use(void) {
     return 1;
 }
 
+// 規則と p_cs から芯を選び、替わったら置換表を用意し直す
+static void cs_select(void) {
+    int on = cs_rule_ok && cs_wanted(&cs_rule);
+    if (on == cs_active) return;
+    cs_active = on;
+    if (tt || cs_tt) search_warmup();
+}
+
+void search_set_rule(const Rule *r) {
+    cs_rule = *r;
+    cs_rule_ok = 1;
+    cs_select();
+}
+
 static int cs_set_param(const char *name, long v) {
     int x = (int)v;
 #define CSP(n) else if (!strcmp(name, "cs_" #n)) csp.n = x
     if (!strcmp(name, "cs")) {
-        int change = csp.on != x;
         csp.on = x;
-        if (change && (tt || cs_tt)) search_warmup();   // 対局の途中で替えたとき、次の手の持ち時間の外で表を用意する
+        cs_select();
     }
     CSP(mc_a); CSP(mc_b);
     CSP(lmr_a); CSP(lmr_b); CSP(r_pv); CSP(r_hist);
