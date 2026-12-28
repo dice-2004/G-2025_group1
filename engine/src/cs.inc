@@ -24,6 +24,11 @@ static struct {
     int fut_a, fut_b, fut_d;
     // 根の窓: 深さ asp_d から、半幅 asp_w、広げた半幅が asp_inf 以上なら無限
     int asp_d, asp_w, asp_inf;
+    // 根の読み方の候補 (THINKING_LOG 15.97、0 = 使わない)
+    int rt_half;        // 1 = 根の 3 番目以降の削りを半分 (X-2)
+    int rt_last;        // > 0: 残りが直前の反復の rt_last % より少なければ、深くせず同じ深さで残りの手を広く読む (X-3、深さ 10 以上)
+    int rt_drop;        // > 0: 先頭の手の値が前の反復より rt_drop 以上落ちた読みだけ、削りを半分 (X-4)
+    int rt_sort;        // 1 = 根の 2 番目以降を、前の反復で使ったノードの多い順に並べる (X-5)
     int asp_up;         // 1 = 上に外れたら読み直さず次の深さへ進み、次の半幅を 2 倍 (THINKING_LOG 15.96 の W-1)
     int asp_lo;         // 1 = 根の先頭の手が下に外れたら、残りの手より先にその手だけ読み直す (W-2)
     int asp_dyn;        // > 0 なら半幅 = asp_dyn + 直前 2 回の値の動きの大きいほう (W-3、asp_up と一緒に使う)
@@ -78,7 +83,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(mc_a); CSP(mc_b); CSP(mc_na); CSP(mc_nb); CSP(r_ni);
     CSP(lmr_a); CSP(lmr_b); CSP(r_weak); CSP(r_wkg); CSP(r_pv); CSP(r_hist); CSP(hmean);
     CSP(fut_a); CSP(fut_b); CSP(fut_d);
-    CSP(asp_d); CSP(asp_w); CSP(asp_inf); CSP(asp_up); CSP(asp_lo); CSP(asp_dyn);
+    CSP(asp_d); CSP(asp_w); CSP(asp_inf); CSP(rt_half); CSP(rt_last); CSP(rt_drop); CSP(rt_sort); CSP(asp_up); CSP(asp_lo); CSP(asp_dyn);
     CSP(hb_a); CSP(hb_q); CSP(hb_max); CSP(hrange); CSP(ohist);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5);
@@ -276,6 +281,11 @@ static struct {
     int rootidx[NCELL];
     unsigned snTick;     // -1 = 根の候補でない
     uint8_t tried[NCELL];   // 根で読んだ手
+    int rootWide;           // rt_last の広げる読み: 1 = 削り半分、2 = 削りなし (先頭の手は読まない)
+    int rootDrop;           // この読みで先頭の手が rt_drop 以上落ちた
+    long rootN[NCELL], rootNprev[NCELL];   // 根の手に使ったノード (今の反復、前の反復)
+    int16_t rootOrd[NCELL]; // rt_sort の順
+    int rootOrdN, rootOrdNew, rootOrdI;
     int rootC, rootWl;      // 根の窓の中心と下の半幅 (asp_lo が根の中で広げる)
     int rootPass;           // 根の読みの番号 (窓の読み直しごとに 1 進む)
     int rootDone;           // 1 回以上の反復を終えた (根の置換表の手に、いま並んでいる根の手の先頭を使う)
@@ -863,12 +873,36 @@ static int cs_next(CsPicker *pk, Board *b) {
 }
 
 // 根: 取り出しの順に根の候補だけを返し、取り出しが生成しなかった根の候補は最後に根の並びの順に返す
-static int cs_next_root(CsPicker *pk, Board *b) {
+static int cs_next_root0(CsPicker *pk, Board *b) {
     int m;
     while ((m = cs_next(pk, b)) >= 0)
         if (cs.rootidx[m] >= 0 && !cs.tried[m]) { cs.tried[m] = 1; return m; }
     for (int i = 0; i < cs.nroot; i++)
         if (!cs.tried[cs.root[i].pos]) { cs.tried[cs.root[i].pos] = 1; return cs.root[i].pos; }
+    return -1;
+}
+
+static int cs_next_root(CsPicker *pk, Board *b) {
+    if (!csp.rt_sort) return cs_next_root0(pk, b);
+    if (cs.rootOrdNew) {   // 反復の最初の読みで、今の順を取り出してから、前の反復のノードの多い順に (同じなら今の順)
+        cs.rootOrdNew = 0;
+        int m, k = 0;
+        while ((m = cs_next_root0(pk, b)) >= 0) cs.rootOrd[k++] = (int16_t)m;
+        cs.rootOrdN = k;
+        for (int i = 1; i < k; i++) {
+            int16_t t = cs.rootOrd[i];
+            int j = i - 1;
+            while (j >= 0 && cs.rootNprev[cs.rootOrd[j]] < cs.rootNprev[t]) { cs.rootOrd[j + 1] = cs.rootOrd[j]; j--; }
+            cs.rootOrd[j + 1] = t;
+        }
+        memset(cs.tried, 0, sizeof cs.tried);
+        cs.rootOrdI = 0;
+    }
+    if (cs.rootDone && !cs.tried[cs.root[0].pos]) { cs.tried[cs.root[0].pos] = 1; return cs.root[0].pos; }
+    while (cs.rootOrdI < cs.rootOrdN) {
+        int m = cs.rootOrd[cs.rootOrdI++];
+        if (!cs.tried[m]) { cs.tried[m] = 1; return m; }
+    }
     return -1;
 }
 
@@ -1285,7 +1319,9 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
     int16_t tried[CS_MAXMV];    // 読んだ手 (最後が今の手)
     CsLine mine, ref;           // この節点の筋、最初に読んだ手を負かした筋
     mine.n = ref.n = 0;
-    if (rootNode) memset(cs.tried, 0, sizeof cs.tried);
+    int wide = rootNode ? cs.rootWide : 0;
+    if (rootNode) memset(cs.tried, 0, sizeof cs.tried), cs.rootOrdI = 0, cs.rootDrop = 0;
+    if (wide) cs.tried[cs.root[0].pos] = 1, tried[n++] = (int16_t)cs.root[0].pos, bestValue = alpha;   // 先頭の手は読んである
     while ((m = rootNode ? cs_next_root(&pk, b) : cs_next(&pk, b)) >= 0) {
         int inl = 0;
         if (csp.ws && lim < CS_MAXMV && bestValue > -SCORE_WIN_MIN) {
@@ -1320,9 +1356,12 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
                 double a = csp.rr / 100.0 * ln_(q / all);
                 r -= a > 1 ? 1 : a < -1 ? -1 : a;
             }
+            if (rootNode && (csp.rt_half || cs.rootDrop || wide == 1)) r *= 0.5;
+            if (wide == 2) r = 0;
             if (r > d - 1) r = d - 1;
             if (r < 0) r = 0;
         }
+        long rn0 = c->nodes;
         cs_tt_prefetch(b->hash ^ board_zobrist(S, m));
         cs_do_move(b, m);
         if (cs_stat_on) st[2]++;
@@ -1342,7 +1381,9 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
             v = -cs_search(-beta, -alpha, newDepth, ply + 1, pvNode);
         }
         cs_undo_move(b);
+        if (rootNode) cs.rootN[m] += c->nodes - rn0;
         if (c->stop) return 0;
+        if (rootNode && n == 1 && csp.rt_drop > 0 && d >= 4 && cs.rootC != CS_NONE && v <= cs.rootC - csp.rt_drop) cs.rootDrop = 1;
         // §2.1 根の手の結果
         if (rootNode) {
             CsRootMove *rm = &cs.root[cs.rootidx[m]];
@@ -1371,6 +1412,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
     }
 
     // §3.6 回し終わった後
+    if (wide) return bestValue;
     if (CS_LINES) cs.line[ply] = mine;
     if (n == 0) {
         bestValue = t5 ? cs_mated_in(ply + 2) : cs_mated_in(ply + 4);
@@ -1515,7 +1557,14 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     int upW = 0, v1 = CS_NONE, v2 = CS_NONE;   // 上に外れた後の次の半幅 (0 = なし)、2 回前と 3 回前の値
     int maxd = lim->max_depth > 0 ? lim->max_depth : csp.max_depth;
     if (maxd > csp.max_depth) maxd = csp.max_depth;
+    memset(cs.rootN, 0, sizeof cs.rootN);
+    cs.rootWide = 0;
     for (int D = 2; D <= maxd; D++) {
+        long itN = c->nodes;
+        double itT = now_ms();
+        memcpy(cs.rootNprev, cs.rootN, sizeof cs.rootN);
+        memset(cs.rootN, 0, sizeof cs.rootN);
+        cs.rootOrdNew = 1;
         if (D > 2 && lim->soft_ms > 0 && now_ms() - c->t0 >= lim->soft_ms) break;
         // 根の窓: 前の値から下へ wl、上へ wh (CS_INF = 無限)
         int wl = CS_INF, wh = CS_INF, v = 0;
@@ -1597,6 +1646,34 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
         // 詰み、または負けない手が 1 つだけの反復が続いたら、あと stop_it 回で止める (崩れたら数え直す)
         decided = cs_is_mate(best->score) || (csp.stop_one && nonlosing == 1) ? decided + 1 : 0;
         if (decided > csp.stop_it) break;
+        // X-3: 次の反復が終わりそうになければ、同じ深さで残りの手を広く読んで止める
+        if (csp.rt_last > 0 && D >= 10 && cs.nroot > 1 && !cs_is_mate(best->score)) {
+            double left, used;
+            if (c->max_nodes) left = (double)(c->max_nodes - c->nodes), used = (double)(c->nodes - itN);
+            else left = c->hard_ms - (now_ms() - c->t0), used = now_ms() - itT;
+            if (left >= csp.rt_last / 100.0 * used || (lim->soft_ms > 0 && now_ms() - c->t0 >= lim->soft_ms)) continue;
+            for (int w = 1; w <= 2 && !c->stop; w++) {
+                cs.rootWide = w;
+                cs.rootPass++;
+                cs.rootC = CS_NONE;
+                cs_search(cs.root[0].score, CS_INF, D, 0, 1);
+                for (int i = 1; i < cs.nroot; i++) {   // 値の高い順の安定な並べ替え
+                    CsRootMove t = cs.root[i];
+                    if (t.pass != cs.rootPass) t.score = CS_NONE;
+                    int j = i - 1;
+                    while (j >= 0 && cs.root[j].score < t.score) { cs.root[j + 1] = cs.root[j]; j--; }
+                    cs.root[j + 1] = t;
+                }
+                for (int i = 0; i < cs.nroot; i++) cs.rootidx[cs.root[i].pos] = i;
+            }
+            cs.rootWide = 0;
+            best = &cs.root[0];
+            res->move = best->pos;
+            res->score = best->score;
+            res->pvlen = best->pvlen < MAX_PLY ? best->pvlen : MAX_PLY;
+            memcpy(res->pv, best->pv, sizeof(int) * res->pvlen);
+            break;
+        }
     }
     res->nodes = c->nodes;
     res->seldepth = cs.seldepth;
