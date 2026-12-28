@@ -24,6 +24,9 @@ static struct {
     int fut_a, fut_b, fut_d;
     // 根の窓: 深さ asp_d から、半幅 asp_w、広げた半幅が asp_inf 以上なら無限
     int asp_d, asp_w, asp_inf;
+    int asp_up;         // 1 = 上に外れたら読み直さず次の深さへ進み、次の半幅を 2 倍 (THINKING_LOG 15.96 の W-1)
+    int asp_lo;         // 1 = 根の先頭の手が下に外れたら、残りの手より先にその手だけ読み直す (W-2)
+    int asp_dyn;        // > 0 なら半幅 = asp_dyn + 直前 2 回の値の動きの大きいほう (W-3、asp_up と一緒に使う)
     // 履歴: b = min(hb_a·d + hb_q·d², hb_max)、範囲 hrange、並べ方に ohist·h / hrange
     int hb_a, hb_q, hb_max, hrange, ohist;
     // 並べ方: 応手の加点、自分の側と相手の側の表の点の重み (重みを変えるときは ohist と ocm も比例して直す)
@@ -75,7 +78,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(mc_a); CSP(mc_b); CSP(mc_na); CSP(mc_nb); CSP(r_ni);
     CSP(lmr_a); CSP(lmr_b); CSP(r_weak); CSP(r_wkg); CSP(r_pv); CSP(r_hist); CSP(hmean);
     CSP(fut_a); CSP(fut_b); CSP(fut_d);
-    CSP(asp_d); CSP(asp_w); CSP(asp_inf);
+    CSP(asp_d); CSP(asp_w); CSP(asp_inf); CSP(asp_up); CSP(asp_lo); CSP(asp_dyn);
     CSP(hb_a); CSP(hb_q); CSP(hb_max); CSP(hrange); CSP(ohist);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5);
@@ -273,6 +276,7 @@ static struct {
     int rootidx[NCELL];
     unsigned snTick;     // -1 = 根の候補でない
     uint8_t tried[NCELL];   // 根で読んだ手
+    int rootC, rootWl;      // 根の窓の中心と下の半幅 (asp_lo が根の中で広げる)
     int rootPass;           // 根の読みの番号 (窓の読み直しごとに 1 進む)
     int rootDone;           // 1 回以上の反復を終えた (根の置換表の手に、いま並んでいる根の手の先頭を使う)
     int seldepth;
@@ -1331,6 +1335,12 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
             full = pvNode && v > alpha && v < beta;
         }
         if (!c->stop && full) v = -cs_search(-beta, -alpha, newDepth, ply + 1, pvNode);
+        while (rootNode && csp.asp_lo && n == 1 && !c->stop && v <= alpha && cs.rootWl < CS_INF) {   // 先頭の手だけ、下を広げて読み直す
+            cs.rootWl = cs.rootWl * 2 >= csp.asp_inf || cs_is_mate(v) ? CS_INF : cs.rootWl * 2;
+            alpha = cs.rootWl == CS_INF || cs.rootC - cs.rootWl < -CS_INF ? -CS_INF : cs.rootC - cs.rootWl;
+            cs.pvlen[ply + 1] = 0;
+            v = -cs_search(-beta, -alpha, newDepth, ply + 1, pvNode);
+        }
         cs_undo_move(b);
         if (c->stop) return 0;
         // §2.1 根の手の結果
@@ -1502,19 +1512,35 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     }
 
     int prevValue = CS_NONE, decided = 0;
+    int upW = 0, v1 = CS_NONE, v2 = CS_NONE;   // 上に外れた後の次の半幅 (0 = なし)、2 回前と 3 回前の値
     int maxd = lim->max_depth > 0 ? lim->max_depth : csp.max_depth;
     if (maxd > csp.max_depth) maxd = csp.max_depth;
     for (int D = 2; D <= maxd; D++) {
         if (D > 2 && lim->soft_ms > 0 && now_ms() - c->t0 >= lim->soft_ms) break;
         // 根の窓: 前の値から下へ wl、上へ wh (CS_INF = 無限)
         int wl = CS_INF, wh = CS_INF, v = 0;
-        if (D >= csp.asp_d && prevValue != CS_NONE && !cs_is_mate(prevValue)) wl = wh = csp.asp_w < csp.asp_inf ? csp.asp_w : CS_INF;
+        if (D >= csp.asp_d && prevValue != CS_NONE && !cs_is_mate(prevValue)) {
+            int w = csp.asp_w;
+            if (csp.asp_dyn > 0) {
+                int m1 = v1 == CS_NONE ? 0 : abs(prevValue - v1), m2 = v1 == CS_NONE || v2 == CS_NONE ? 0 : abs(v1 - v2);
+                w = (v1 != CS_NONE && cs_is_mate(v1)) || (v2 != CS_NONE && cs_is_mate(v2)) ? csp.asp_inf : csp.asp_dyn + (m1 > m2 ? m1 : m2);
+            }
+            if (upW > w) w = upW;
+            wl = wh = w < csp.asp_inf ? w : CS_INF;
+        }
+        upW = 0;
         for (;;) {
             int alpha = wl == CS_INF ? -CS_INF : prevValue - wl, beta = wh == CS_INF ? CS_INF : prevValue + wh;
             if (alpha < -CS_INF) alpha = -CS_INF;
             if (beta > CS_INF) beta = CS_INF;
             cs.rootPass++;
+            cs.rootC = prevValue;
+            cs.rootWl = wl;
             v = cs_search(alpha, beta, D, 0, 1);
+            if (cs.rootWl != wl) {   // 根の中で下を広げた
+                wl = cs.rootWl;
+                alpha = wl == CS_INF || prevValue - wl < -CS_INF ? -CS_INF : prevValue - wl;
+            }
             if (c->stop) {
                 // 途中で止まった: この読みで 1 手でも終えていれば、まだ読んでいない手の値は「なし」。1 手も終えていなければ前の値のまま
                 int any = 0;
@@ -1533,6 +1559,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
             if (c->stop) break;
             // 外れた側だけ半幅を 2 倍 (asp_inf 以上か、詰みの値なら無限)
             if (v <= alpha && alpha > -CS_INF) wl = wl * 2 >= csp.asp_inf || cs_is_mate(v) ? CS_INF : wl * 2;
+            else if (csp.asp_up && v >= beta && beta < CS_INF && !cs_is_mate(v)) { upW = wh * 2; break; }
             else if (v >= beta && beta < CS_INF) wh = wh * 2 >= csp.asp_inf || cs_is_mate(v) ? CS_INF : wh * 2;
             else break;
         }
@@ -1548,6 +1575,7 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
             break;
         }
         CsRootMove *best = &cs.root[0];
+        v2 = v1, v1 = prevValue;
         prevValue = best->score;
         cs.rootDone = 1;
         res->move = best->pos;
