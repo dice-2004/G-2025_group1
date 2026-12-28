@@ -197,13 +197,18 @@ static void cs_tt_clear(void) {
 
 static inline void cs_tt_prefetch(uint64_t key) { if (cs_tt) __builtin_prefetch(&cs_tt[key & cs_tt_mask]); }
 
+// 鍵に中身を混ぜる: 2 つのスレッドの書き込みが混ざった入れ物は、鍵が合わず使われない (1 スレッドなら混ぜないのと同じ)
+static inline uint32_t cs_tt_mix(const CsTTEntry *e) {
+    return ((uint32_t)(uint16_t)e->value << 16 | (uint16_t)e->eval) ^ ((uint32_t)e->mvf << 8 | e->depth) * 0x9E3779B1u;
+}
+
 static int cs_tt_probe(uint64_t key, int ply, CsTTE *o) {
     CsTTBucket *bk = &cs_tt[key & cs_tt_mask];
     uint32_t k32 = (uint32_t)(key >> 32) | 1u;
     for (int i = 0; i < 5; i++) {
-        CsTTEntry *e = &bk->e[i];
-        if (e->key != k32) continue;
-        e->gen = cs_tt_gen;
+        CsTTEntry w = bk->e[i], *e = &w;
+        if ((w.key ^ cs_tt_mix(e)) != k32) continue;
+        if (w.gen != cs_tt_gen) bk->e[i].gen = cs_tt_gen;
         o->hit = 1;
         o->value = e->value == INT16_MIN ? CS_NONE : value_from_tt(e->value, ply);
         o->eval = e->eval == INT16_MIN ? CS_NONE : e->eval;
@@ -221,7 +226,7 @@ static void cs_tt_store(uint64_t key, int value, int eval, int bound, int move, 
     uint32_t k32 = (uint32_t)(key >> 32) | 1u;
     CsTTEntry *e = NULL;
     for (int i = 0; i < 5; i++)
-        if (bk->e[i].key == k32) { e = &bk->e[i]; break; }
+        if ((bk->e[i].key ^ cs_tt_mix(&bk->e[i])) == k32) { e = &bk->e[i]; break; }
     if (depth < -20) depth = -20;
     if (depth > 235) depth = 235;
     if (e) {
@@ -235,12 +240,14 @@ static void cs_tt_store(uint64_t key, int value, int eval, int bound, int move, 
             if (s < best) best = s, e = x;
         }
     }
-    e->key = k32;
-    e->value = value == CS_NONE ? INT16_MIN : (int16_t)value_to_tt(value, ply);
-    e->eval = eval == CS_NONE ? INT16_MIN : (int16_t)eval;
-    e->mvf = (uint16_t)(((move + 1) & 0x3FF) | bound << 10);
-    e->depth = (uint8_t)(depth + 20);
-    e->gen = cs_tt_gen;
+    CsTTEntry w;
+    w.value = value == CS_NONE ? INT16_MIN : (int16_t)value_to_tt(value, ply);
+    w.eval = eval == CS_NONE ? INT16_MIN : (int16_t)eval;
+    w.mvf = (uint16_t)(((move + 1) & 0x3FF) | bound << 10);
+    w.depth = (uint8_t)(depth + 20);
+    w.gen = cs_tt_gen;
+    w.key = k32 ^ cs_tt_mix(&w);
+    *e = w;
 }
 
 // ---------------------------------------------------------------- 状態
@@ -262,7 +269,7 @@ typedef struct {
 // 2 番目以降で読んだ手の成績: d = 切れた重み (または期待との差の和)、n = 読んだ重み。重みは残りの深さ
 typedef struct { float d, n; } CsRec;
 
-static struct {
+typedef struct {
     Ctx *c;
     Board *b;
     CsStack stack[CS_MAXPLY + 12];
@@ -285,7 +292,13 @@ static struct {
     // 成績 (1 手の読みの間だけ数え、次の手では 0 から)。[手番の色] の全体、升ごと、升 × 形の組ごと (期待との差)、直前の 2 手からのずれ × 形の組ごと (見積もりとの差)
     float allC[3], allN[3], allR[3];
     CsRec sq[3][NCELL], sh[3][NCELL][256], rel[2][3][16][256];
-} cs;
+    CsRec ec_th[8192], ec_rl[8192], ec_lo[65536];   // 評価の補正 (案 EC)
+} CsState;
+
+// 状態はスレッドごとに持つ (分け合うのは置換表だけ)。主スレッドの分だけ静的に置き、補助スレッドの分は使うときに取る
+static CsState cs_main_state, *cs_helper_state[MAX_THREADS];
+static _Thread_local CsState *cs_cur;
+#define cs (*cs_cur)
 
 // 4 方向の並びと向き (§4.2・§4.3): 右、下、右上、右下。+ が「前」、− が「後ろ」。CS_DIDX は線の形の番号 (DIR_OFFSET の番号)
 static const int CS_DIR[4] = {1, STRIDE, 1 - STRIDE, 1 + STRIDE};
@@ -942,7 +955,6 @@ static inline void cs_pv_update(int ply, int m) {
 // ---------------------------------------------------------------- VCF の読み (§7)
 
 // ---------------------------------------------------------------- 評価の補正 (案 EC)
-static CsRec ec_th[8192], ec_rl[8192], ec_lo[65536];
 
 static inline int ec_b4(int x) { return x > 5 ? 3 : (x + 1) / 2; }
 // 3 つの組の番地 (使わない組は触らない)
@@ -966,11 +978,11 @@ static inline void ec_keys(const Board *b, const CsStack *ss, uint32_t *k) {
 static inline float ec_sum(const uint32_t *k, float *part) {
     float c = 0;
     const CsRec *r;
-    if (csp.ec & 1) r = &ec_th[k[0]], c += r->d / (r->n + csp.eck);
+    if (csp.ec & 1) r = &cs.ec_th[k[0]], c += r->d / (r->n + csp.eck);
     part[0] = c;
-    if (csp.ec & 2) r = &ec_rl[k[1]], c += r->d / (r->n + csp.eck);
+    if (csp.ec & 2) r = &cs.ec_rl[k[1]], c += r->d / (r->n + csp.eck);
     part[1] = c;
-    if (csp.ec & 4) r = &ec_lo[k[2]], c += r->d / (r->n + csp.eck);
+    if (csp.ec & 4) r = &cs.ec_lo[k[2]], c += r->d / (r->n + csp.eck);
     return c;
 }
 // 評価 se に足す補正。相手に達四の点がある節点では数えていないので足さない
@@ -990,9 +1002,9 @@ static void ec_learn(const Board *b, const CsStack *ss, int raw, int v, int boun
     x = x > 4000 ? 4000 : x < -4000 ? -4000 : x;
     ec_keys(b, ss, k);
     ec_sum(k, part);
-    if (csp.ec & 1) ec_th[k[0]].d += w * x, ec_th[k[0]].n += w;
-    if (csp.ec & 2) ec_rl[k[1]].d += w * (x - part[0]), ec_rl[k[1]].n += w;
-    if (csp.ec & 4) ec_lo[k[2]].d += w * (x - part[1]), ec_lo[k[2]].n += w;
+    if (csp.ec & 1) cs.ec_th[k[0]].d += w * x, cs.ec_th[k[0]].n += w;
+    if (csp.ec & 2) cs.ec_rl[k[1]].d += w * (x - part[0]), cs.ec_rl[k[1]].n += w;
+    if (csp.ec & 4) cs.ec_lo[k[2]].d += w * (x - part[1]), cs.ec_lo[k[2]].n += w;
 }
 
 static int cs_vcf_atk(int alpha, int beta, double d, int ply, int pvNode);
@@ -1273,20 +1285,17 @@ static void cs_root_candidates(Board *b) {
     }
 }
 
-static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
-    Ctx *c = &ctxs[0];
-    cs_init_tables(b);
-    cs_offsets_init();
-    cs_tt_gen++;
+// 1 つのスレッドの読み (反復深化)。補助スレッド (c->id > 0) は深さを飛ばしながら、主スレッドが止めるまで読む
+static void cs_iterate(Ctx *c, Board *b, const SearchLimits *lim, SearchResult *res) {
+    cs_cur = c->id ? cs_helper_state[c->id] : &cs_main_state;
     cs.c = c;
     cs.b = b;
     c->hard_ms = lim->hard_ms > 0 ? lim->hard_ms : 1 << 30;
     c->max_nodes = lim->max_nodes;
-    cs_rel_init();
     memset(cs.allC, 0, sizeof cs.allC), memset(cs.allN, 0, sizeof cs.allN), memset(cs.allR, 0, sizeof cs.allR);
     memset(cs.sq, 0, sizeof cs.sq), memset(cs.sh, 0, sizeof cs.sh), memset(cs.rel, 0, sizeof cs.rel);
     memset(cs.cm, -1, sizeof cs.cm);
-    if (csp.ec) memset(ec_th, 0, sizeof ec_th), memset(ec_rl, 0, sizeof ec_rl), memset(ec_lo, 0, sizeof ec_lo);
+    if (csp.ec) memset(cs.ec_th, 0, sizeof cs.ec_th), memset(cs.ec_rl, 0, sizeof cs.ec_rl), memset(cs.ec_lo, 0, sizeof cs.ec_lo);
     cs_cnt_rebuild(b);
     cs.seldepth = 0;
     memset(cs.stack, 0, sizeof cs.stack);
@@ -1331,6 +1340,10 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     if (maxd > csp.max_depth) maxd = csp.max_depth;
     for (int D = 2; D <= maxd; D++) {
         if (D > 2 && lim->soft_ms > 0 && now_ms() - c->t0 >= lim->soft_ms) break;
+        if (c->id > 0 && D > 2) {
+            int i = (c->id - 1) % 20;
+            if (((D + SKIP_PHASE[i]) / SKIP_SIZE[i]) % 2) continue;
+        }
         // 根の窓: 前の値から下へ wl、上へ wh (CS_INF = 無限)
         int wl = CS_INF, wh = CS_INF, v = 0;
         if (D >= csp.asp_d && prevValue != CS_NONE && !cs_is_mate(prevValue)) wl = wh = csp.asp_w < csp.asp_inf ? csp.asp_w : CS_INF;
@@ -1396,5 +1409,55 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     }
     res->nodes = c->nodes;
     res->seldepth = cs.seldepth;
+    res->ms = (int)(now_ms() - c->t0);
+}
+
+static void *cs_helper_main(void *arg) {
+    Helper *h = arg;
+    cs_iterate(h->c, h->c->b, &h->lim, &h->res);
+    return NULL;
+}
+
+static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
+    Ctx *c = &ctxs[0];
+    cs_init_tables(b);
+    cs_offsets_init();
+    cs_rel_init();
+    cs_tt_gen++;
+    int nt = lim->ponder || b->p4cnt[BLACK][P4_FIVE] || b->p4cnt[WHITE][P4_FIVE] ? 1 : n_threads;
+    pthread_t th[MAX_THREADS];
+    int started[MAX_THREADS] = {0};
+    for (int t = 1; t < nt; t++) {
+        if (!cs_helper_state[t] && !(cs_helper_state[t] = calloc(1, sizeof(CsState)))) break;   // 取れなければ少ないスレッドで読む
+        Helper *h = &helpers[t];
+        boards[t] = *b;
+        h->c = &ctxs[t];
+        ctx_reset(h->c, &boards[t], t, c->t0);
+        h->lim = *lim;
+        h->lim.soft_ms = 0;
+        h->lim.max_nodes = 0;
+        h->lim.verbose = 0;
+        memset(&h->res, 0, sizeof h->res);
+        h->res.move = -1;
+        started[t] = pthread_create(&th[t], NULL, cs_helper_main, h) == 0;
+    }
+    cs_iterate(c, b, lim, res);
+    __atomic_store_n(&g_stop, 1, __ATOMIC_RELAXED);
+    for (int t = 1; t < nt; t++) {
+        if (!started[t]) continue;
+        pthread_join(th[t], NULL);
+        res->nodes += ctxs[t].nodes;
+        // 補助スレッドの結果は、勝ちを読み切ったか、より深い反復を終えて点が下がらないときに使う (前の芯と同じ決まり)
+        const SearchResult *hr = &helpers[t].res;
+        if (hr->depth <= 0 || hr->move < 0) continue;
+        int win = hr->score > SCORE_WIN_MIN && res->score <= SCORE_WIN_MIN;
+        int deeper = hr->depth > res->depth && hr->score >= res->score && res->score <= SCORE_WIN_MIN;
+        if (!win && !deeper) continue;
+        res->move = hr->move;
+        res->score = hr->score;
+        res->depth = hr->depth;
+        res->pvlen = hr->pvlen;
+        memcpy(res->pv, hr->pv, sizeof(int) * hr->pvlen);
+    }
     res->ms = (int)(now_ms() - c->t0);
 }

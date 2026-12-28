@@ -2258,7 +2258,6 @@ moves_loop:
 #include "ns.inc"
 #include "rs.inc"
 #include "rc.inc"
-#include "cs.inc"   // 探索の芯 cs (p_cs = 1、既定: 規則で選ぶ)
 static int jb_best[MAX_PLY], jb_n;   // 案 JB: 主スレッドの反復ごとの最善手 (root_duel の候補)
 #define RS_NODE (sp.rc ? rc_pvs : rs_pvs)   // 根の下の探索: rc (芯を作り直した探索、p_rc) か rs
 
@@ -2692,6 +2691,8 @@ typedef struct {
 } Helper;
 
 static Helper helpers[MAX_THREADS];
+
+#include "cs.inc"   // 探索の芯 cs (p_cs = 1、既定: 規則で選ぶ)
 
 long solver_stat[6];                      // 自分の勝ち、確かめた回数、負けと証明、安全と証明、確かめられず、根の手を替えた回数
 typedef struct { Board *b; int me; long hard; double t0; RootMove root[MAX_MOVES]; int nr; int id; } SolverArg;
