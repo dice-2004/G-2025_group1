@@ -15,6 +15,8 @@ static struct {
     int off;        // p_cs_off: 段を切るビット (CORE_SPEC §10)
     // 手数の上限: N = ⌊(mc_a + mc_b·d) / 10⌋
     int mc_a, mc_b;
+    int mc_na, mc_nb;   // PV・T4 でなく improving でない節点だけの上限 (両方 0 = 使わない、THINKING_LOG 15.95 の L-2)
+    int r_ni;           // 同じ節点の削りに足す量 (/100、R-2)
     // 削り (/100): r = lmr_a + lmr_b·ln(d)·ln(n)、T4 でなく自分の側の等級 < r_wkg なら + r_weak、PV なら − r_pv。履歴は − h / r_hist
     int lmr_a, lmr_b, r_weak, r_wkg, r_pv, r_hist;
     int hmean;      // 1 = 削りの履歴 h から、節点の先頭 min(手の数, floor(8 + 2·d)) 手の平均を引く
@@ -70,7 +72,7 @@ static int cs_set_param(const char *name, long v) {
 #define CSP(n) else if (!strcmp(name, "cs_" #n)) csp.n = x
     if (!strcmp(name, "cs")) csp.on = x;
     CSP(off);
-    CSP(mc_a); CSP(mc_b);
+    CSP(mc_a); CSP(mc_b); CSP(mc_na); CSP(mc_nb); CSP(r_ni);
     CSP(lmr_a); CSP(lmr_b); CSP(r_weak); CSP(r_wkg); CSP(r_pv); CSP(r_hist); CSP(hmean);
     CSP(fut_a); CSP(fut_b); CSP(fut_d);
     CSP(asp_d); CSP(asp_w); CSP(asp_inf);
@@ -1268,6 +1270,8 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
     ss->ext5 = t5 && !ss[-1].ext5 && CS_ON(CS_OFF_EXT5);
     double newDepth = d - 1 + (ss->ext5 ? csp.ext5 / 100.0 : 0);
     int lim = CS_ON(CS_OFF_MCP) && !rootNode ? (int)((csp.mc_a + csp.mc_b * d) / 10) : CS_MAXMV;   // 手数の上限 (§5.1)
+    int flat = !pvNode && !t4 && !(ss[-2].staticEval != CS_NONE && ss->staticEval > ss[-2].staticEval);   // improving でない節点
+    if (flat && (csp.mc_na || csp.mc_nb) && lim < CS_MAXMV) lim = (int)((csp.mc_na + csp.mc_nb * d) / 10);
     int doLmr = CS_ON(CS_OFF_LMR) && d >= 2;
     double lnd = doLmr ? ln_(d) : 0;
 
@@ -1303,6 +1307,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
             r = (csp.lmr_a + csp.lmr_b * lnd * cs_lnn[k]) / 100.0;
             if (!t4 && ss->p4[S] < csp.r_wkg) r += csp.r_weak / 100.0;
             if (pvNode) r -= csp.r_pv / 100.0;
+            if (flat) r += csp.r_ni / 100.0;
             if (csp.hmean && !hmDone) hm = cs_hist_mean(&pk, S, tried, n, (int)(8 + 2 * d)), hmDone = 1;
             r -= (cs_hval(S, m, ss->p4[S], ss->p4[O]) - hm) / csp.r_hist;
             if (csp.rr) {
