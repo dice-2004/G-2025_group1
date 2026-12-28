@@ -231,12 +231,15 @@ void search_set_threads(int n) {
     n_threads = n < 1 ? 1 : n > MAX_THREADS ? MAX_THREADS : n;
 }
 
-// 新しい対局: 置換表は局面のハッシュで引くので前の対局の内容も正しいまま使える (消さない)。
-// 全体を消すと 128MB の確保直後は数百 ms かかる (ページの割り当て) ので、ルールや評価が変わった時だけ消す
+// 新しい対局: 前の芯 rs の置換表は局面のハッシュで引くので、前の対局の内容も正しいまま使える (消さない)。
+// 全体を消すと 128MB の確保直後は数百 ms かかる (ページの割り当て) ので、ルールや評価が変わった時だけ消す。
+// 芯 cs の置換表には、読みの間に数えた補正 (案 EC) で直した値が入るので、前の対局で使っていれば消す
 static void rs_sv_clear(void);   // 案 SV (rs.inc)
+static void cs_tt_new_game(void);   // cs の置換表を、使っていれば消す (cs.inc)
 static int cs_tt_use(void);     // 芯 cs を使う規則と設定なら、cs の置換表だけを用意して 1 を返す (cs.inc)
 void search_new_game(void) {
     if (!cs_tt_use()) tt_alloc();
+    cs_tt_new_game();
     for (int i = 0; i < MAX_THREADS; i++) memset(ctxs[i].history, 0, sizeof ctxs[i].history), memset(ctxs[i].ph, 0, sizeof ctxs[i].ph);
     rs_sv_clear();   // 案 SV の数は対局ごとに消す (前の対局で数えた値を持ち越さない)
 }
@@ -2280,9 +2283,36 @@ static void log_info(const Ctx *c, int depth, int score, const int *pv, int pvle
     fprintf(stderr, " | tt fill %.1f%% stores %ld evict %ld\n", tt_fill(), tt_nst, tt_nev);
 }
 
-// Lazy SMP: 補助スレッドも同じ反復深化を (深さを少しずらして) 回し、置換表を通じて主スレッドを助ける
-static const int SKIP_SIZE[20] = {1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4};
-static const int SKIP_PHASE[20] = {0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 6, 7};
+// Lazy SMP: 補助スレッドも同じ反復深化を回し、置換表を通じて主スレッドを助ける。
+// 読む深さの分け方 (THINKING_LOG 16.147 の案 SD): 補助スレッドは、主スレッドが読んでいる深さから ahead 段先までのうち、
+// 始めたスレッドがいちばん少ない深さを選ぶ (同じなら浅いほう)。主スレッドが読み終えた深さは読まない。
+// ahead は、1 段ごとの手間の伸び g から決める: 主スレッドが k 段先に着くまでの手間 1 + g + … + g^(k-1) で、g^k を読み終えられる最小の k。
+// 芯 cs は g = 1.5 で k = 2。前の芯 rs は g = 2.7 で、先回りが間に合う k がないので 1
+enum { SMP_AHEAD_CS = 2, SMP_AHEAD_RS = 1 };
+static int smp_begun[MAX_PLY + 1];   // 深さごとの、反復を始めたスレッドの数 (1 手の読みの間)
+static int smp_main;                 // 主スレッドが読んでいる深さ
+
+static void smp_reset(int first) {
+    memset(smp_begun, 0, sizeof smp_begun);
+    smp_main = first;
+}
+// 深さ last の次に読む深さ。maxd を超えたら終わり。主スレッドはいつも 1 段ずつ
+static int smp_next(const Ctx *c, int last, int maxd, int ahead) {
+    int d = last + 1;
+    if (c->id > 0 && ahead) {
+        int m = __atomic_load_n(&smp_main, __ATOMIC_RELAXED), best = 1 << 30;
+        if (d < m) d = m;
+        int hi = m + ahead < maxd ? m + ahead : maxd;
+        for (int k = d; k <= hi; k++) {
+            int n = __atomic_load_n(&smp_begun[k], __ATOMIC_RELAXED);
+            if (n < best) best = n, d = k;
+        }
+    }
+    if (d > maxd) return d;
+    if (c->id == 0) __atomic_store_n(&smp_main, d, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&smp_begun[d], 1, __ATOMIC_RELAXED);
+    return d;
+}
 
 static void ctx_reset(Ctx *c, Board *b, int id, double t0) {
     c->b = b;
@@ -2324,12 +2354,9 @@ static void iterate(Ctx *c, RootMove *root, int nr, const SearchLimits *lim, Sea
     int ov_move = -1, ov_score = 0, ov_depth = -1, mpv_pos = -1;   // 案 IT
     if (c->id == 0) jb_n = 0;
     if (sp.rs_mpv && c->id == 0) memset(rx_d, 0, sizeof rx_d), memset(rx_d2, 0, sizeof rx_d2);
-    for (int depth = 1; depth <= max_depth; depth++) {
-        if (c->id > 0 && sp.smp_skip) {
-            // 補助スレッドはスレッドごとに一部の深さを飛ばす (同じ深さを全員で読まないように)
-            int k = (c->id - 1) % 20;
-            if ((depth + SKIP_PHASE[k]) / SKIP_SIZE[k] % 2) continue;
-        }
+    if (max_depth > MAX_PLY) max_depth = MAX_PLY;
+    int ahead = sp.smp_skip ? SMP_AHEAD_RS : 0;
+    for (int depth = smp_next(c, 0, max_depth, ahead); depth <= max_depth; depth = smp_next(c, depth, max_depth, ahead)) {
         c->root_depth = depth;
         c->cutcnt[1] = c->cutcnt[2] = 0;   // 案 IH: 根は rs_pvs を通らないので反復ごとに 0 に戻す
         c->seval[0] = evaluate(b);   // 組み直した探索 (rs) の「評価が良くなっているか」用
@@ -3385,6 +3412,7 @@ static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *re
         solver_arg.nr = nr;
         sstarted = pthread_create(&sth, NULL, solver_main, &solver_arg) == 0;
     }
+    smp_reset(1);
     for (int t = 1; t < nab && !lim->ponder; t++) {
         Helper *h = &helpers[t];
         boards[t] = *b;
