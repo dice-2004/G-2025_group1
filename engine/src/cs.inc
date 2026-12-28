@@ -16,6 +16,8 @@ static struct {
     int lmr_a, lmr_b, r_pv, r_hist;   // 削り (/100): r = lmr_a + lmr_b·ln(d)·ln(n)、PV なら − r_pv。成績の分は − h / r_hist
     int fut, fut_d;     // 高いほうの見切り: d ≤ fut_d で、静的評価 − fut·d ≥ beta
     int asp_d, asp_w, asp_inf;        // 根の窓: 深さ asp_d から、半幅 asp_w、広げた半幅が asp_inf 以上なら無限
+    int asp_wl, asp_g;  // 下の半幅の初めの値 (0 = asp_w と同じ)、外れた側の広げ方 (%)
+    int asp_sh, asp_lb; // 上に外れた回数 (asp_sh まで) だけ読み直しを浅くする。1 = 下に外れたら beta を前の値まで下げる (反復に 1 回)
     int hrange, ohist;  // 成績の点の範囲 (±hrange)、並べ方に ohist·h / hrange
     int rp, rq;         // 形ごとの成績で、升の成績を信じる重み。直前の 2 手からのずれの成績を足すか (0 = 足さない)
     int ocm, ow_s, ow_o;              // 並べ方: 応手の加点、自分の側と相手の側の形の点の重み
@@ -28,7 +30,7 @@ static struct {
     .mc_a = 40, .mc_b = 10,
     .lmr_a = 50, .lmr_b = 90, .r_pv = 100, .r_hist = 4096,
     .fut = 200, .fut_d = 5,
-    .asp_d = 4, .asp_w = 400, .asp_inf = 3200,
+    .asp_d = 4, .asp_w = 400, .asp_inf = 3200, .asp_g = 200,
     .hrange = 8192, .ohist = 30, .rp = 64, .rq = 1,
     .ocm = 15, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
@@ -174,7 +176,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(mc_a); CSP(mc_b);
     CSP(lmr_a); CSP(lmr_b); CSP(r_pv); CSP(r_hist);
     CSP(fut); CSP(fut_d);
-    CSP(asp_d); CSP(asp_w); CSP(asp_inf);
+    CSP(asp_d); CSP(asp_w); CSP(asp_inf); CSP(asp_wl); CSP(asp_g); CSP(asp_sh); CSP(asp_lb);
     CSP(hrange); CSP(ohist); CSP(rp); CSP(rq);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5); CSP(ec); CSP(eck); CSP(ecm);
@@ -188,6 +190,7 @@ static int cs_set_param(const char *name, long v) {
     if (csp.rp < 1) csp.rp = 1;
     if (csp.eck < 1) csp.eck = 1;
     if (csp.asp_w < 1) csp.asp_w = 1;
+    if (csp.asp_g < 101) csp.asp_g = 101;
     return 1;
 }
 
@@ -1335,12 +1338,16 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
         // 根の窓: 前の値から下へ wl、上へ wh (CS_INF = 無限)
         int wl = CS_INF, wh = CS_INF, v = 0;
         if (D >= csp.asp_d && prevValue != CS_NONE && !cs_is_mate(prevValue)) wl = wh = csp.asp_w < csp.asp_inf ? csp.asp_w : CS_INF;
+        if (wl < CS_INF && csp.asp_wl > 0) wl = csp.asp_wl;
+        int wh0 = wh, upN = 0, lbUsed = 0;
         for (;;) {
             int alpha = wl == CS_INF ? -CS_INF : prevValue - wl, beta = wh == CS_INF ? CS_INF : prevValue + wh;
             if (alpha < -CS_INF) alpha = -CS_INF;
             if (beta > CS_INF) beta = CS_INF;
             cs.rootPass++;
-            v = cs_search(alpha, beta, D, 0, 1);
+            int rD = D - (upN < csp.asp_sh ? upN : csp.asp_sh);
+            if (rD < 4) rD = D < 4 ? D : 4;
+            v = cs_search(alpha, beta, rD, 0, 1);
             if (c->stop) {
                 // 途中で止まった: この読みで 1 手でも終えていれば、まだ読んでいない手の値は「なし」。1 手も終えていなければ前の値のまま
                 int any = 0;
@@ -1357,10 +1364,17 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
             }
             for (int i = 0; i < cs.nroot; i++) cs.rootidx[cs.root[i].pos] = i;
             if (c->stop) break;
-            // 外れた側だけ半幅を 2 倍 (asp_inf 以上か、詰みの値なら無限)
-            if (v <= alpha && alpha > -CS_INF) wl = wl * 2 >= csp.asp_inf || cs_is_mate(v) ? CS_INF : wl * 2;
-            else if (v >= beta && beta < CS_INF) wh = wh * 2 >= csp.asp_inf || cs_is_mate(v) ? CS_INF : wh * 2;
-            else break;
+            // 外れた側だけ半幅を広げる (asp_inf 以上か、詰みの値なら無限)
+            if (v <= alpha && alpha > -CS_INF) {
+                int w = wl * csp.asp_g / 100;
+                wl = w >= csp.asp_inf || cs_is_mate(v) ? CS_INF : w > wl ? w : wl + 1;
+                upN = 0;
+                if (csp.asp_lb && !lbUsed) wh = 0, lbUsed = 1;
+            } else if (v >= beta && beta < CS_INF) {
+                int w = wh == 0 ? wh0 : wh * csp.asp_g / 100;
+                if (cs_is_mate(v)) wh = CS_INF, upN = 0;
+                else wh = w >= csp.asp_inf ? CS_INF : w > wh ? w : wh + 1, upN++;
+            } else break;
         }
         if (c->stop) {
             // 終えた手の値を使う (§2.2)。先頭に値がなければ前の反復の結果のまま
