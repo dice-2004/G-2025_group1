@@ -44,6 +44,8 @@ static struct {
     int rw, rdec, rdb;
     // 案 LD (16.147): 根からの筋で、相手の遅い手の数 − 自分の遅い手の数 (±3 で切る) の 1 つごとに、削りを ld/100 手減らす。ldb = 全体に足す分 (/100)
     int ld, ldb;
+    // 案 LC (16.147): 前にこの節点を切った手が lc 番目以降でやっと見つかった手 (= ほかの手は外れた) なら、残り lcd 手以上で lcx/100 手延ばす
+    int lc, lcd, lcx;
     int rs, rp;   // 案 RS: 期待との差で数える (1 = 順番、2 = 静的な点の開き)。案 RP: 形ごとに数える (値 = 升の成績を信じる重み)
     // 筋から履歴へ (16.145 3 巡目、既定は 0、%): la = 節点を切った筋で同じ側が後から打つ手に、手順ごとに la% ずつ減らして加点する。
     // df = 全部の手が負けた節点で、相手の筋の升を負けた側の履歴に、df% から同じように減らして加点する
@@ -62,7 +64,7 @@ static struct {
     .ocm = 30, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
     .ext5 = 100,
-    .cf = 0, .cf_div = 25, .cf_mul = 13, .sn = 0, .rr = 0, .ws = 0, .rq = 0, .rw = 0, .rdec = 0, .rdb = 0, .ld = 0, .ldb = 0, .rh = 0, .rk = 0, .rs = 0, .rp = 0, .la = 0, .df = 0, .oc = 0,
+    .cf = 0, .cf_div = 25, .cf_mul = 13, .sn = 0, .rr = 0, .ws = 0, .rq = 0, .rw = 0, .rdec = 0, .rdb = 0, .ld = 0, .ldb = 0, .lc = 0, .lcd = 6, .lcx = 100, .rh = 0, .rk = 0, .rs = 0, .rp = 0, .la = 0, .df = 0, .oc = 0,
     .stop_it = 1, .stop_one = 1, .max_depth = 99,
 };
 
@@ -82,7 +84,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(hb_a); CSP(hb_q); CSP(hb_max); CSP(hrange); CSP(ohist);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
     CSP(ext5);
-    CSP(cf); CSP(cf_div); CSP(cf_mul); CSP(sn); CSP(rr); CSP(ws); CSP(rq); CSP(rw); CSP(rdec); CSP(rdb); CSP(ld); CSP(ldb); CSP(rh); CSP(rk); CSP(rs); CSP(rp); CSP(la); CSP(df); CSP(oc);
+    CSP(cf); CSP(cf_div); CSP(cf_mul); CSP(sn); CSP(rr); CSP(ws); CSP(rq); CSP(rw); CSP(rdec); CSP(rdb); CSP(ld); CSP(ldb); CSP(lc); CSP(lcd); CSP(lcx); CSP(rh); CSP(rk); CSP(rs); CSP(rp); CSP(la); CSP(df); CSP(oc);
     CSP(stop_it); CSP(stop_one); CSP(max_depth);
     else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
     else return 0;
@@ -156,7 +158,7 @@ typedef struct {
     uint32_t key;    // ハッシュの上位 32 ビット | 1 (0 = 空)
     int16_t value;   // INT16_MIN = なし
     int16_t eval;    // INT16_MIN = なし
-    uint16_t mvf;    // (手 + 1) | 境界 << 10
+    uint16_t mvf;    // (手 + 1) | 境界 << 10 | 切った手が何番目だったか (0 = なし、15 まで) << 12
     uint8_t depth;   // ⌊d⌋ + 20 (−20〜235)
     uint8_t gen;
 } CsTTEntry;
@@ -167,7 +169,8 @@ static size_t cs_tt_mask;
 static int cs_tt_mb;
 static uint8_t cs_tt_gen;
 
-typedef struct { int hit, value, eval, move, depth, bound; } CsTTE;
+typedef struct { int hit, value, eval, move, depth, bound, idx; } CsTTE;
+static int cs_tt_idx;    // 次の cs_tt_store で書く「何番目に切ったか」(書いたら 0 に戻る)
 
 static void cs_tt_alloc(void) {
     if (cs_tt && cs_tt_mb == tt_mb) return;
@@ -203,10 +206,11 @@ static int cs_tt_probe(uint64_t key, int ply, CsTTE *o) {
         o->eval = e->eval == INT16_MIN ? CS_NONE : e->eval;
         o->move = (int)(e->mvf & 0x3FF) - 1;
         o->bound = e->mvf >> 10 & 3;
+        o->idx = e->mvf >> 12;
         o->depth = (int)e->depth - 20;
         return 1;
     }
-    o->hit = 0, o->value = CS_NONE, o->eval = CS_NONE, o->move = -1, o->bound = CS_B_NONE, o->depth = CS_DEPTH_MISS;
+    o->hit = 0, o->value = CS_NONE, o->eval = CS_NONE, o->move = -1, o->bound = CS_B_NONE, o->depth = CS_DEPTH_MISS, o->idx = 0;
     return 0;
 }
 
@@ -214,13 +218,15 @@ static void cs_tt_store(uint64_t key, int value, int eval, int bound, int move, 
     CsTTBucket *bk = &cs_tt[key & cs_tt_mask];
     uint32_t k32 = (uint32_t)(key >> 32) | 1u;
     CsTTEntry *e = NULL;
+    int idx = cs_tt_idx;
+    cs_tt_idx = 0;
     for (int i = 0; i < 5; i++)
         if (bk->e[i].key == k32) { e = &bk->e[i]; break; }
     if (depth < -20) depth = -20;
     if (depth > 235) depth = 235;
     if (e) {
         if (bound != CS_B_EXACT && depth + 2 < (int)e->depth - 20) return;
-        if (move < 0) move = (int)(e->mvf & 0x3FF) - 1;
+        if (move < 0) move = (int)(e->mvf & 0x3FF) - 1, idx = e->mvf >> 12;
     } else {
         int best = 1 << 30;
         for (int i = 0; i < 5; i++) {
@@ -232,7 +238,7 @@ static void cs_tt_store(uint64_t key, int value, int eval, int bound, int move, 
     e->key = k32;
     e->value = value == CS_NONE ? INT16_MIN : (int16_t)value_to_tt(value, ply);
     e->eval = eval == CS_NONE ? INT16_MIN : (int16_t)eval;
-    e->mvf = (uint16_t)(((move + 1) & 0x3FF) | bound << 10);
+    e->mvf = (uint16_t)(((move + 1) & 0x3FF) | bound << 10 | idx << 12);
     e->depth = (uint8_t)(depth + 20);
     e->gen = cs_tt_gen;
 }
@@ -302,6 +308,7 @@ static int cs_offs_ok;
 static int cs_stat_on;
 static long cs_st[2][32][5];    // [PV/PV でない][⌊d⌋][入った, 手を回した, 読んだ手, beta 切り, 1 手目で beta 切り]
 static long cs_st_ds[4][4][4][3];  // [それまでの遅い手の数][手の順番][残りの深さ][削って読んだ, 上に出た, 読み直しでも上]
+static long cs_st_lc;
 static long cs_st_vcf[2];       // 葉: VCF の攻め、受け
 
 static void cs_offsets_init(void) {
@@ -1309,19 +1316,24 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         ss->late = ss[-2].late + (r >= 1);
         long *sd = cs_stat_on && r >= 1 && !pvNode ? cs_st_ds[ss[-2].late > 3 ? 3 : ss[-2].late][n < 4 ? 0 : n < 8 ? 1 : n < 16 ? 2 : 3][d < 4 ? 0 : d < 7 ? 1 : d < 11 ? 2 : 3] : 0;
         cs_tt_prefetch(b->hash ^ board_zobrist(S, m));
+        double nd = newDepth;
+        if (csp.lc && n == 1 && !rootNode && m == e.move && e.idx >= csp.lc && d >= csp.lcd && e.depth >= d - 4 && (e.bound & CS_B_LOWER) && !ss->ext5) {
+            nd += csp.lcx / 100.0;
+            if (cs_stat_on) cs_st_lc++;
+        }
         cs_do_move(b, m);
         if (cs_stat_on) st[2]++;
         int v = 0, full = n == 1;
         cs.pvlen[ply + 1] = 0;
         if (!full) {
-            v = -cs_search(-alpha - 1, -alpha, newDepth - r, ply + 1, 0);
+            v = -cs_search(-alpha - 1, -alpha, nd - r, ply + 1, 0);
             if (rrd >= 0 && r > 0 && !c->stop) cs.rrn[rrd][rrq] += 1, cs.rrN[rrd] += 1, cs.rrh[rrd][rrq] += v > alpha, cs.rrH[rrd] += v > alpha;
             if (sd && !c->stop) sd[0]++, sd[1] += v > alpha;
-            if (!c->stop && v > alpha && r > 0) v = -cs_search(-alpha - 1, -alpha, newDepth, ply + 1, 0);
+            if (!c->stop && v > alpha && r > 0) v = -cs_search(-alpha - 1, -alpha, nd, ply + 1, 0);
             if (sd && !c->stop) sd[2] += v > alpha;
             full = pvNode && v > alpha && v < beta;
         }
-        if (!c->stop && full) v = -cs_search(-beta, -alpha, newDepth, ply + 1, pvNode);
+        if (!c->stop && full) v = -cs_search(-beta, -alpha, nd, ply + 1, pvNode);
         cs_undo_move(b);
         if (c->stop) return 0;
         // §2.1 根の手の結果
@@ -1373,6 +1385,7 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         *snk = m < 50 ? 50 : m > 500 ? 500 : m;
     }
     int bound = bestValue >= beta ? CS_B_LOWER : pvNode && bestMove >= 0 ? CS_B_EXACT : CS_B_UPPER;
+    if (csp.lc && bestMove >= 0) cs_tt_idx = n == 1 && bestMove == e.move ? e.idx : n > 15 ? 15 : n;
     cs_tt_store(b->hash, bestValue, ss->staticEval, bound, bestMove, cs_floor(d), ply);
     return bestValue;
 }
@@ -1421,6 +1434,7 @@ static void cs_root_candidates(Board *b) {
 
 static void cs_stat_dump(void) {
     static const char *nt[2] = {"pv", "npv"};
+    fprintf(stderr, "cs_lc %ld\n", cs_st_lc);
     fprintf(stderr, "cs_stat leaf vcf_atk %ld vcf_def %ld\n", cs_st_vcf[0], cs_st_vcf[1]);
     for (int i = 0; i < 64; i++)
         if (cs_st_ds[i / 16][i / 4 % 4][i % 4][0]) fprintf(stderr, "cs_ds %d %d %d %ld %ld %ld\n", i / 16, i / 4 % 4, i % 4, cs_st_ds[i / 16][i / 4 % 4][i % 4][0], cs_st_ds[i / 16][i / 4 % 4][i % 4][1], cs_st_ds[i / 16][i / 4 % 4][i % 4][2]);
