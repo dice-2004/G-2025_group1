@@ -6,7 +6,7 @@
 //
 // 使う G2 の部品: 盤 (board_move/board_undo、pat/pat4/p4cnt/vsum/sums_before、board_is_forbidden、hash)、
 // 時間とノードの止め (check_time と Ctx の nodes/stop/max_nodes/hard_ms)、find_on_lines / find_unique_cell / legal。
-// 評価・置換表・履歴・手の生成と並べ方・反復深化はすべて cs のもの。1 スレッドだけ。
+// 評価・置換表・履歴・手の生成と並べ方・反復深化はすべて cs のもの。複数スレッドでは置換表だけを分け合う。
 
 // ---------------------------------------------------------------- 調整値 (CORE_COEF.md §2)
 
