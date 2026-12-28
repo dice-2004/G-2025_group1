@@ -25,6 +25,7 @@ EXPORT(g2_new_game) void g2_new_game(int rule, int size) {
     if (rule != g_rule_code) {
         g_rule = rule_from_gomocup(rule);
         pattern_init(&g_rule);
+        search_set_rule(&g_rule);
         tss_clear();
         fvcf_clear();
         search_clear_tt();

@@ -29,7 +29,8 @@ python3 bench/match.py g2 legacy --rule renju    # 対局 (bench/README.md)
 | `src/rz.c/.h` | 反証の圏 (試作、既定では使わない): 相手に反証された読み筋から遠い静かな手を本探索で読まない / 縮める (`p_rz`、`p_rz_rad` など) |
 | `src/ts.c/.h` | 評価で手を並べる αβ の脅威探索 `ts_win` (反復深化)。攻めは四・三・「打った後にパスしたら VCF」の手 (三でない脅威)、受けは脅威圏と自分の四。ルートで df-pn の後に自分の勝ちを上限時間の `p_ts_pct` % (既定 20) まで探す。選んだ手の確かめ (`p_dfver_ts`)、本探索の中 (`p_ts_tree`) にも使える (既定では使わない)。`g2-tss ts / tsopp <rule> [depth] [ms]` |
 | `src/eval.c/.h` | 評価の表: 4 方向のパターンの組 (12^4) → 点数。盤面の評価は空点の点数の和 (Board.vsum を差分更新) の手番側 − 相手側。重みは `tests/tune_eval.py` で調整 |
-| `src/search.c/.h` | 本探索: 反復深化 + PVS + aspiration、置換表、強制手、killer/history、LMR、ルートで VCF/VCT と相手 VCF への受け。調整用の値は `INFO p_<名前> <値>` (`search_set_param`) |
+| `src/search.c/.h` | 本探索の入口と、前の芯 rs (`INFO p_cs 0` で使う): 反復深化 + PVS + aspiration、置換表、強制手、killer/history、LMR、ルートで VCF/VCT と相手 VCF への受け。調整用の値は `INFO p_<名前> <値>` (`search_set_param`) |
+| `src/cs.inc` | **既定の探索の芯 cs** (`p_cs` = 1、2026-12-28 から。連珠と標準の規則で使い、自由の規則では前の芯 rs)。反復深化 + αβ、葉は四の連続の読み。根の詰み探索は呼ばない。骨組みは `docs/CORE_SPEC.md`、値と由来は `docs/CORE_COEF.md`。1 スレッドだけで読むので、`INFO thread_num` は効かない。複数スレッドで動かすなら `INFO p_cs 0` を付ける |
 | `src/book.c/.h` | 開局ブックの表引き `book_probe` (15 路、黒白とも 6 手目まで)。8 対称を正規化したキーで `book_data.c` を二分探索。連珠 (禁じ手ありのルール) と自由 (standard も共用) の 2 表。空点でない手・黒の禁じ手・五/達四の点がある局面では使わない。`INFO book 0` で無効、`INFO book 2` で相手の活三への受けにも使う |
 | `src/book_data.c` | 開局ブックのデータ (自動生成: `book/build_book.py`) |
 | `book/gen_book.py` | 開局ブックの生成: Rapfi (古典評価・1 局面 10〜30 秒) で、G2 の手番は最善手、相手の手番は multi-PV 上位の手とサイト AI の実戦の手を全部たどる。解析は `book/analysis_<rule>.jsonl` に貯める (途中再開可) |

@@ -32,6 +32,7 @@ typedef struct {
 
 void search_set_tt_size(int mb);   // 置換表の大きさ (既定 32MB)
 void search_set_threads(int n);    // 探索のスレッド数 (Lazy SMP、既定 1)
+void search_set_rule(const Rule *r);   // 規則を知らせる (規則で探索の芯を選び、表を持ち時間の外で用意する。知らせなくても search_root で選ぶ)
 void search_new_game(void);        // 履歴をクリア (置換表は残す)
 void search_warm_tables(const Board *b0);
 void search_warm_reset(void);   // 新しい対局で、次の思考の前に表を温め直す   // 案 CL: 対局のはじめに位置によらない履歴の表を温める (rs_warm)

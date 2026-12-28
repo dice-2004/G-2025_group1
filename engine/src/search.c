@@ -234,8 +234,9 @@ void search_set_threads(int n) {
 // 新しい対局: 置換表は局面のハッシュで引くので前の対局の内容も正しいまま使える (消さない)。
 // 全体を消すと 128MB の確保直後は数百 ms かかる (ページの割り当て) ので、ルールや評価が変わった時だけ消す
 static void rs_sv_clear(void);   // 案 SV (rs.inc)
+static int cs_tt_use(void);     // 芯 cs を使う規則と設定なら、cs の置換表だけを用意して 1 を返す (cs.inc)
 void search_new_game(void) {
-    tt_alloc();
+    if (!cs_tt_use()) tt_alloc();
     for (int i = 0; i < MAX_THREADS; i++) memset(ctxs[i].history, 0, sizeof ctxs[i].history), memset(ctxs[i].ph, 0, sizeof ctxs[i].ph);
     rs_sv_clear();   // 案 SV の数は対局ごとに消す (前の対局で数えた値を持ち越さない)
 }
@@ -243,8 +244,10 @@ void search_new_game(void) {
 // 対局の前 (START の応答の前、持ち時間の外) に呼ぶ: 置換表と各スレッドの詰み探索の表を確保して全ページに触れておく。
 // 触れていないページは最初に使う時に OS が割り当てる (1 ページごとに割り込み)。対局ごとに新しいプロセスで始めると
 // 最初の 2〜3 手がこれで遅くなり、複数スレッドでは割り当てが競合してさらに遅くなる (2 スレッドで最初の手が 1 段浅くなっていた)
+static void cs_tt_clear(void);
+
 void search_warmup(void) {
-    tt_alloc();
+    if (!cs_tt_use()) tt_alloc();
     if (tt && !tt_warm) {
         if (!tt_used) memset(tt, 0, (tt_mask + 1) * 2 * sizeof(TTEntry));
         tt_warm = 1;
@@ -255,6 +258,7 @@ void search_warmup(void) {
 }
 
 void search_clear_tt(void) {
+    cs_tt_clear();
     if (tt && tt_used) memset(tt, 0, (tt_mask + 1) * 2 * sizeof(TTEntry));   // 確保したばかりなら 0 のまま
     tt_used = 0;
     tt_gen = 0;
@@ -630,7 +634,9 @@ static void lmr_init(void) {
     lmr_table_ok = 1;
 }
 
+static int cs_set_param(const char *name, long v);   // 新しい探索の芯 cs (cs.inc、p_cs)
 int search_set_param(const char *name, long v) {
+    if (!strncmp(name, "cs", 2) && cs_set_param(name, v)) return 1;
     if (!strcmp(name, "qdepth")) sp.qdepth = (int)v;
     else if (!strcmp(name, "q_min_p4")) sp.q_min_p4 = (int)v;
     else if (!strcmp(name, "soft_pct")) sp.soft_pct = (int)v;
@@ -2252,6 +2258,7 @@ moves_loop:
 #include "ns.inc"
 #include "rs.inc"
 #include "rc.inc"
+#include "cs.inc"   // 探索の芯 cs (p_cs = 1、既定: 規則で選ぶ)
 static int jb_best[MAX_PLY], jb_n;   // 案 JB: 主スレッドの反復ごとの最善手 (root_duel の候補)
 #define RS_NODE (sp.rc ? rc_pvs : rs_pvs)   // 根の下の探索: rc (芯を作り直した探索、p_rc) か rs
 
@@ -3211,9 +3218,12 @@ static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *re
         pol_rule = b->rule.forbid_33 * 4 + b->rule.forbid_44 * 2 + b->rule.forbid_overline;
     }
     rs_fast_init();
-    tt_alloc();
-    tt_used = 1;
-    tt_gen++;
+    search_set_rule(&b->rule);
+    if (!cs_tt_use()) {
+        tt_alloc();
+        tt_used = 1;
+        tt_gen++;
+    }
     __atomic_store_n(&g_stop, 0, __ATOMIC_RELAXED);
     double t0 = now_ms();
     ctx_reset(c, b, 0, t0);
@@ -3234,6 +3244,10 @@ static void search_root_main(Board *b, const SearchLimits *lim, SearchResult *re
     if (b->nmoves == 0) {
         res->move = to_pos(b->size / 2, b->size / 2);
         res->reason = "center";
+        return;
+    }
+    if (cs_active) {   // 根の下の探索をすべて cs で行う (根の詰み探索も呼ばない。cs がもう知っていることしか見つけないため、THINKING_LOG 16.147 案 VC)
+        cs_root(b, lim, res);
         return;
     }
     // 即決の手

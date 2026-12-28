@@ -6,7 +6,7 @@
 | 検査 | 手元での実行 | 落ちる条件 |
 |---|---|---|
 | 既存のテスト | `make -C engine test` | 盤の差分更新・禁じ手・詰み問題・ブックの表引きのどれかが合わない |
-| 既定の探索の木 | `make -C engine tree-check` | 既定の設定で 92 局面を読んだ手・点・深さ・ノード数が `expected_tree.txt` と 1 つでも違う (中身は `bench/speed/verify.sh`。最初の 16 局面の合計が、記録でいう「木 143819」) |
+| 既定の探索の木 | `make -C engine tree-check` | 既定の設定で 92 局面を読んだ手・点・深さ・ノード数が `expected_tree.txt` と 1 つでも違う (中身は `bench/speed/verify.sh`。最初の 16 局面の合計が、記録でいう「木 66091」。前の芯 rs では「木 143819」) |
 | 決まり | `make -C engine rules-check` | 下の表 |
 
 ## 落ちたとき
