@@ -105,6 +105,7 @@ static CsTTBucket *cs_tt;
 static size_t cs_tt_mask;
 static int cs_tt_mb;
 static uint8_t cs_tt_gen;
+static int cs_tt_used;          // 消してから読みに使ったか
 
 typedef struct { int hit, value, eval, move, depth, bound; } CsTTE;
 
@@ -194,6 +195,11 @@ static int cs_set_param(const char *name, long v) {
 static void cs_tt_clear(void) {
     if (cs_tt) memset(cs_tt, 0, (cs_tt_mask + 1) * sizeof(CsTTBucket));
     cs_tt_gen = 0;
+    cs_tt_used = 0;
+}
+
+static void cs_tt_new_game(void) {
+    if (cs_tt_used) cs_tt_clear();
 }
 
 static inline void cs_tt_prefetch(uint64_t key) { if (cs_tt) __builtin_prefetch(&cs_tt[key & cs_tt_mask]); }
@@ -1343,12 +1349,9 @@ static void cs_iterate(Ctx *c, Board *b, const SearchLimits *lim, SearchResult *
     int prevValue = CS_NONE, decided = 0;
     int maxd = lim->max_depth > 0 ? lim->max_depth : csp.max_depth;
     if (maxd > csp.max_depth) maxd = csp.max_depth;
-    for (int D = 2; D <= maxd; D++) {
+    if (maxd > MAX_PLY) maxd = MAX_PLY;   // smp_begun の大きさ
+    for (int D = smp_next(c, 1, maxd, SMP_AHEAD_CS); D <= maxd; D = smp_next(c, D, maxd, SMP_AHEAD_CS)) {
         if (D > 2 && lim->soft_ms > 0 && now_ms() - c->t0 >= lim->soft_ms) break;
-        if (c->id > 0 && D > 2) {
-            int i = (c->id - 1) % 20;
-            if (((D + SKIP_PHASE[i]) / SKIP_SIZE[i]) % 2) continue;
-        }
         // 根の窓: 前の値から下へ wl、上へ wh (CS_INF = 無限)
         int wl = CS_INF, wh = CS_INF, v = 0;
         if (D >= csp.asp_d && prevValue != CS_NONE && !cs_is_mate(prevValue)) wl = wh = csp.asp_w < csp.asp_inf ? csp.asp_w : CS_INF;
@@ -1429,6 +1432,8 @@ static void cs_root(Board *b, const SearchLimits *lim, SearchResult *res) {
     cs_offsets_init();
     cs_rel_init();
     cs_tt_gen++;
+    cs_tt_used = 1;
+    smp_reset(2);
     int nt = lim->ponder || b->p4cnt[BLACK][P4_FIVE] || b->p4cnt[WHITE][P4_FIVE] ? 1 : n_threads;
     pthread_t th[MAX_THREADS];
     int started[MAX_THREADS] = {0};
