@@ -19,6 +19,7 @@
 | sm4 | 今の既定 (PR 161) の 4 スレッド 対 1 スレッド、3 秒、1 局ずつ (競合を直す前の版) | own |
 | sm4b | 競合を直した版の 4 スレッド 対 1 スレッド。14 局で止めた (分け方を替えたため) | own |
 | sd_old | 案 SD (PR 171) の 4 スレッド 対 前の版 (PR 165) の 4 スレッド、3 秒、1 局ずつ | own |
+| sd_one | 案 SD (PR 171) の 4 スレッド 対 1 スレッド、3 秒、1 局ずつ | own |
 | ek_ed、ek_eke、ek_ekh | 今の既定 (PR 161) に、案 ED (`cs_ecx=7`)、案 EK の補正の表だけ (`cs_keep=25`)、並べ方の成績だけ (`cs_keeph=25`) を足した版 対 今の既定。100 万ノード。旗は試し用のビルドにだけある | own |
 | fsec | 自由の規則。新しい芯 + EC (PR 165 の版、`p_cs=2`、100 万ノード) 対 前の芯 (`p_cs=0`、140 万ノード) | own |
 | ec_a7 | 案 EC の 3 つの組を使う版 (cs_ec=7) 対 使わない版。どちらも c2ab + RP + RQ + 4 + d、100 万ノード | own |
@@ -37,7 +38,7 @@ reads/ は証明の割合の読みで、lb1 = 案 RW・RD・RB、rc1 = 案 RC、
 
 ```sh
 D=docs/benchmarks/longloss_2026-12-28
-python3 $D/score.py t3ec=own sm4=own sm4b=own sd_old=own ek_ed=own ek_eke=own ek_ekh=own fsec=own ecfin_own=ec ecfin_n1m=ec ecfin_std=ec mt4=cs1 rule_freestyle=own rule_standard=own fin=own n1m_l4=l4 n1m_ctl=ctl ec_a7=own t3l4=own sw_rt=own sw_rw=own sw_rs1=own sw_rs4=own sw_rw3=own t3=own h_wb4=own sw_rs=own len1000000=own len2500000=own pt1000000=own sw_wd=own sw_ct=own sw_lm=own h_mc6=own h_ld30=own
+python3 $D/score.py t3ec=own sm4=own sm4b=own sd_old=own sd_one=own ek_ed=own ek_eke=own ek_ekh=own fsec=own ecfin_own=ec ecfin_n1m=ec ecfin_std=ec mt4=cs1 rule_freestyle=own rule_standard=own fin=own n1m_l4=l4 n1m_ctl=ctl ec_a7=own t3l4=own sw_rt=own sw_rw=own sw_rs1=own sw_rs4=own sw_rw3=own t3=own h_wb4=own sw_rs=own len1000000=own len2500000=own pt1000000=own sw_wd=own sw_ct=own sw_lm=own h_mc6=own h_ld30=own
 A=docs/benchmarks/invorder_2026-12-27; G=$D/games
 # RQ と c2ab + RP の差: +0.048 SE 0.033
 python3 $A/pairg.py $(for i in 1 2 3 4; do echo $G/rq_dev$i.jsonl.gz $G/c2r_dev$i.jsonl.gz; done)
