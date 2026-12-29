@@ -284,7 +284,8 @@ typedef struct {
     CsStack stack[CS_MAXPLY + 12];
     int16_t cm[3][NCELL];       // 応手 [相手の色][相手の直前の升] (-1 = なし)
     int pv[CS_MAXPLY + 2][CS_MAXPLY + 2], pvlen[CS_MAXPLY + 2];
-    // 候補の範囲 (§4.1): 各石の周り 7x7 + 直線 4 マスに入る石の数 (差分で持つ)
+    int rootgen;            // 1 = 根の候補を並べている (範囲が広い、§4.1)
+    // 候補の範囲 (§4.1): 空点ごとの、周り 5x5 に入る石の数 (差分で持つ)
     uint16_t cnt[NCELL];
     int16_t fb[MAX_MOVES + 16][P4_COUNT];   // [石の数] 禁じ手の形の黒の空点を pat4 の等級ごとに数えた数 (P4' の数 = p4cnt − これ)
     int16_t p43[MAX_MOVES + 16][3];         // [石の数][色] いちばん新しく確かめられた四三の点 (-1 = なし、§4.2)
@@ -314,7 +315,8 @@ static _Thread_local CsState *cs_cur;
 static const int CS_DIR[4] = {1, STRIDE, 1 - STRIDE, 1 + STRIDE};
 static const int CS_DIDX[4] = {0, 1, 3, 2};
 
-static int cs_off56[56];
+static int cs_offnear[24];     // 根より下の候補の範囲: 5x5
+static int cs_offroot[56];     // 根の候補の範囲: 7x7 + 直線 4 マス
 static int cs_offvcf[40], cs_noffvcf;
 static int cs_offs_ok;
 
@@ -323,9 +325,13 @@ static void cs_offsets_init(void) {
     int n = 0;
     for (int dy = -3; dy <= 3; dy++)
         for (int dx = -3; dx <= 3; dx++)
-            if (dx || dy) cs_off56[n++] = dy * STRIDE + dx;
+            if (dx || dy) cs_offroot[n++] = dy * STRIDE + dx;
     static const int D8[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, -1}, {1, -1}, {-1, 1}};
-    for (int k = 0; k < 8; k++) cs_off56[n++] = 4 * D8[k][1] * STRIDE + 4 * D8[k][0];
+    for (int k = 0; k < 8; k++) cs_offroot[n++] = 4 * D8[k][1] * STRIDE + 4 * D8[k][0];
+    n = 0;
+    for (int dy = -2; dy <= 2; dy++)
+        for (int dx = -2; dx <= 2; dx++)
+            if (dx || dy) cs_offnear[n++] = dy * STRIDE + dx;
     // VCF の攻めの手の範囲 (§4.5): 5x5 + 直線 4 マス。dy の昇順、同じ dy は dx の昇順
     n = 0;
     for (int dy = -4; dy <= 4; dy++)
@@ -345,7 +351,7 @@ static inline int cs_edge_far(const Board *b, int p) {
 }
 
 static inline void cs_cnt_add(int p, int delta) {
-    for (int i = 0; i < 56; i++) cs.cnt[p + cs_off56[i]] += (uint16_t)delta;
+    for (int i = 0; i < 24; i++) cs.cnt[p + cs_offnear[i]] += (uint16_t)delta;
 }
 
 // 着手の後に、禁じ手の形の黒の空点の数を差分で直す (変わった空点は盤の取り消しの記録にある。石のあるマスの pidx は置く前のまま)
@@ -447,7 +453,20 @@ static int cs_candidates(const Board *b, int *out) {
         return n;
     }
     int x0, x1, y0, y1;
-    board_area(b, 3, &x0, &x1, &y0, &y1);
+    if (cs.rootgen) {
+        board_area(b, 3, &x0, &x1, &y0, &y1);
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++) {
+                int q = to_pos(x, y);
+                if (b->cell[q] != EMPTY) continue;
+                for (int i = 0; i < 56; i++) {
+                    int c = b->cell[q + cs_offroot[i]];
+                    if (c == BLACK || c == WHITE) { out[n++] = q; break; }
+                }
+            }
+        return n;
+    }
+    board_area(b, 2, &x0, &x1, &y0, &y1);
     for (int y = y0; y <= y1; y++) {
         int q = to_pos(x0, y);
         for (int x = x0; x <= x1; x++, q++)
@@ -1317,7 +1336,9 @@ static void cs_iterate(Ctx *c, Board *b, const SearchLimits *lim, SearchResult *
     cs.rootDone = 0;
     cs.rootPass = 0;
     for (int p = 0; p < NCELL; p++) cs.rootidx[p] = -1;
+    cs.rootgen = 1;
     cs_root_candidates(b);
+    cs.rootgen = 0;
     if (cs.nroot == 0) {
         // 禁じ手でない空点もない (黒番で残りがすべて本当の禁じ手): 番地の昇順で最初の空点。どれでも負けなので読まない
         for (int y = 0; y < b->size; y++)
