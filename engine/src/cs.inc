@@ -14,6 +14,8 @@ static struct {
     int on;             // p_cs: 根の下の探索をすべて cs で行うか。1 = 対局で確かめた規則だけ、2 = どの規則でも、0 = 行わない
     int mc_a, mc_b;     // 手数の上限: N = ⌊(mc_a + mc_b·d) / 10⌋
     int lmr_a, lmr_b, r_pv, r_hist;   // 削り (/100): r = lmr_a + lmr_b·ln(d)·ln(n)、PV なら − r_pv。成績の分は − h / r_hist
+    int fut_n;   // 削られずに来た節点での fut の代わり (0 = fut と同じ)
+    int r_ja, r_jq, r_jd;   // 打った後の評価が alpha に r_jq·(d − 1) 以上届かない手の削りに r_ja (/100) を足す (d ≥ r_jd、根と PV 以外)
     int fut, fut_d, fut_c;     // 高いほうの見切り: d ≤ fut_d で、静的評価 − fut_c − fut·d ≥ beta
     int fv, fvr, fvd;   // 確かめてから見切る: fut_d < d ≤ fvd で 静的評価 − fv·d ≥ beta なら、d − fvr で読んで beta 以上ならその値を返す。fv 0 = 使わない
     int r_hx, r_hq, r_hd;   // PV でない d ≥ r_hd の節点で、相手に四・beta に r_hq·d 以上足りない・置換表の手がない、のどれかなら削りに +r_hx/100。0 = 使わない
@@ -34,7 +36,7 @@ static struct {
     .on = 1,
     .mc_a = 40, .mc_b = 10,
     .lmr_a = 50, .lmr_b = 90, .r_pv = 100, .r_hist = 4096,
-    .fut = 200, .fut_d = 5, .fut_c = 0, .r_cx = 0, .r_cq = 200, .fv = 0, .fvr = 3, .fvd = 10, .r_hx = 0, .r_hq = 200, .r_hd = 4,
+    .fut = 200, .fut_d = 5, .fut_c = 0, .r_cx = 0, .r_cq = 200, .fv = 0, .fvr = 3, .fvd = 10, .r_hx = 0, .r_hq = 200, .r_hd = 4, .fut_n = 0, .r_ja = 0, .r_jq = 100, .r_jd = 4,
     .asp_d = 4, .asp_w = 400, .asp_inf = 3200,
     .cr = 3, .cl = 4, .cm = 3, .rcr = 3, .rcl = 4, .rcm = 3, .vr = 2, .vl = 4,
     .hrange = 8192, .ohist = 30, .rp = 64, .rq = 1,
@@ -181,7 +183,7 @@ static int cs_set_param(const char *name, long v) {
     }
     CSP(mc_a); CSP(mc_b);
     CSP(lmr_a); CSP(lmr_b); CSP(r_pv); CSP(r_hist);
-    CSP(fut); CSP(fut_d); CSP(fut_c); CSP(r_cx); CSP(r_cq); CSP(fv); CSP(fvr); CSP(fvd); CSP(r_hx); CSP(r_hq); CSP(r_hd);
+    CSP(fut); CSP(fut_d); CSP(fut_c); CSP(r_cx); CSP(r_cq); CSP(fv); CSP(fvr); CSP(fvd); CSP(r_hx); CSP(r_hq); CSP(r_hd); CSP(fut_n); CSP(r_ja); CSP(r_jq); CSP(r_jd);
     CSP(asp_d); CSP(asp_w); CSP(asp_inf);
     CSP(hrange); CSP(ohist); CSP(rp); CSP(rq);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
@@ -308,6 +310,9 @@ typedef struct {
     // 成績 (1 手の読みの間だけ数え、次の手では 0 から)。[手番の色] の全体、升ごと、升 × 形の組ごと (期待との差)、直前の 2 手からのずれ × 形の組ごと (見積もりとの差)
     float allC[3], allN[3], allR[3];
     CsRec sq[3][NCELL], sh[3][NCELL][256], rel[2][3][16][256];
+    int redin;          // 1 = 次に入る節点は、削った読みで来た
+    uint64_t pe_hash;   // 削りを決めるために、打った後の節点で先に数えた静的評価
+    int pe_val;
     int nofut;          // 1 = 次に入る節点は、見切りの確かめのための読み (その節点では見切らない)
     CsRec ec_th[8192], ec_rl[8192], ec_lo[65536];   // 評価の補正 (案 EC)
     Board work;             // 数を作り直すときの作業用の盤
@@ -1238,8 +1243,8 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
     Board *b = cs.b;
     Ctx *c = cs.c;
     CsStack *ss = &cs.stack[ply + 4];
-    int rootNode = ply == 0, nofut = cs.nofut;
-    cs.nofut = 0;
+    int rootNode = ply == 0, nofut = cs.nofut, redin = cs.redin;
+    cs.nofut = cs.redin = 0;
     if (d <= 0) return cs_leaf(alpha, beta, ply, pvNode);
     if (pvNode) cs.pvlen[ply] = 0;
     c->nodes++;
@@ -1269,14 +1274,14 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
     int noTtMove = ttMove < 0;
     ss->staticEval = CS_NONE;
     if (!t4) {
-        int se = tthit && e.eval != CS_NONE ? e.eval : cs_eval(b);
+        int se = tthit && e.eval != CS_NONE ? e.eval : csp.r_ja && cs.pe_hash == b->hash ? cs.pe_val : cs_eval(b);
         ss->staticEval = se;
         if (!tthit && !rootNode) cs_tt_store(b->hash, CS_NONE, se, CS_B_NONE, -1, CS_DEPTH_EVAL, ply);
         // §3.4 高いほうの見切り
         if (!pvNode && !nofut && (d <= csp.fut_d || (csp.fv && d <= csp.fvd)) && !cs_is_mate(beta)) {
             int sc = ec_corr(b, ss, se), eval = tthit && ttValue != CS_NONE && (e.bound & (ttValue > sc ? CS_B_LOWER : CS_B_UPPER)) ? ttValue : sc;
             if (d <= csp.fut_d) {
-                if (eval - csp.fut_c - csp.fut * d >= beta) return eval;
+                if (eval - csp.fut_c - (csp.fut_n && !redin ? csp.fut_n : csp.fut) * d >= beta) return eval;
             } else if (eval - csp.fv * d >= beta) {
                 cs.nofut = 1;
                 int v = cs_search(beta - 1, beta, d - csp.fvr < 1 ? 1 : d - csp.fvr, ply, 0);
@@ -1321,11 +1326,12 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         ss->move = m;
         ss->p4[BLACK] = (int8_t)cs_p4(b, BLACK, m);
         ss->p4[WHITE] = (int8_t)cs_p4(b, WHITE, m);
-        double r = 0;
+        double r = 0, r0 = 0;
         if (doLmr && n >= 2 + rootNode) {   // §5.3 削り
             r = (csp.lmr_a + csp.lmr_b * lnd * cs_lnn[n] + rcx) / 100.0;
             if (pvNode) r -= csp.r_pv / 100.0;
             r -= (double)cs_hval(b, S, m, ss->p4[S], ss->p4[O]) / csp.r_hist;
+            r0 = r;
             if (r > d - 1) r = d - 1;
             if (r < 0) r = 0;
         }
@@ -1338,7 +1344,20 @@ static int cs_search(int alpha, int beta, double d, int ply, int pvNode) {
         cs_do_move(b, m);
         int v = 0, full = n == 1;
         cs.pvlen[ply + 1] = 0;
+        if (csp.r_ja && !full && !pvNode && !rootNode && d >= csp.r_jd && !cs_is_mate(alpha) && !b->p4cnt[S][P4_FIVE] && !cs_n(b, S, P4_FLEX4)) {
+            CsTTE e1;
+            int h1 = cs_tt_probe(b->hash, ply + 1, &e1), se1 = h1 && e1.eval != CS_NONE ? e1.eval : cs_eval(b);
+            cs.pe_hash = b->hash, cs.pe_val = se1;
+            int ev1 = ec_corr(b, ss + 1, se1);
+            if (h1 && e1.value != CS_NONE && (e1.bound & (e1.value > ev1 ? CS_B_LOWER : CS_B_UPPER))) ev1 = e1.value;
+            if (ev1 + alpha >= csp.r_jq * (d - 1)) {
+                r = r0 + csp.r_ja / 100.0;
+                if (r > d - 1) r = d - 1;
+                if (r < 0) r = 0;
+            }
+        }
         if (!full) {
+            cs.redin = r > 0;
             v = -cs_search(-alpha - 1, -alpha, newDepth - r, ply + 1, 0);
             if (!c->stop && v > alpha && r > 0) v = -cs_search(-alpha - 1, -alpha, newDepth, ply + 1, 0);
             full = pvNode && v > alpha && v < beta;
