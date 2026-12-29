@@ -22,6 +22,7 @@ static struct {
     int ot[P_COUNT];    // 線の形ごとの点 (DEAD..F5)
     int ext5;           // 相手の五を止める節点の延長 (/100)
     int ec, eck, ecm;   // 案 EC (16.147): 葉の評価の補正。1 = 脅威の組、2 = ずれ × 形、4 = 3x3 と升。0 へ寄せる回数、合計の上限
+    int ecg;            // 案 EG (16.147): 値に入っている補正の見積もりとして、数える前に引く割合 (%)。0 = 引かない
     int stop_it, max_depth;           // 詰み・負けない手 1 つの反復の後、あと何回で止めるか。反復の最大の深さ
 } csp = {
     .on = 1,
@@ -32,6 +33,7 @@ static struct {
     .hrange = 8192, .ohist = 30, .rp = 64, .rq = 1,
     .ocm = 15, .ow_s = 2, .ow_o = 1,
     .ot = {-1, 0, 0, 1, 1, 3, 6, 12, 24, 96, 96, 384},
+    .ecg = 0,
     .ec = 7, .eck = 64, .ecm = 3000,
     .ext5 = 100,
     .stop_it = 1, .max_depth = 99,
@@ -178,7 +180,7 @@ static int cs_set_param(const char *name, long v) {
     CSP(asp_d); CSP(asp_w); CSP(asp_inf);
     CSP(hrange); CSP(ohist); CSP(rp); CSP(rq);
     CSP(ocm); CSP(ow_s); CSP(ow_o);
-    CSP(ext5); CSP(ec); CSP(eck); CSP(ecm);
+    CSP(ext5); CSP(ec); CSP(eck); CSP(ecm); CSP(ecg);
     CSP(stop_it); CSP(max_depth);
     else if (!strncmp(name, "cs_ot", 5) && name[5] >= '0' && name[5] <= '9' && atoi(name + 5) < P_COUNT) csp.ot[atoi(name + 5)] = x;
     else return 0;
@@ -1034,7 +1036,9 @@ static void ec_learn(const Board *b, const CsStack *ss, int raw, int v, int boun
     float part[2], x = v - raw;
     x = x > 4000 ? 4000 : x < -4000 ? -4000 : x;
     ec_keys(b, ss, k);
-    ec_sum(k, part);
+    float c = ec_sum(k, part);
+    // 案 EG: 値 v には、読んだ先の葉に足した補正が入っている。そのまま数えると補正が自分を数えて育つので、同じ組の今の補正の ecg % を引く
+    if (csp.ecg) x -= (c > csp.ecm ? csp.ecm : c < -csp.ecm ? -csp.ecm : c) * csp.ecg / 100;
     if (csp.ec & 1) cs.ec_th[k[0]].d += w * x, cs.ec_th[k[0]].n += w;
     if (csp.ec & 2) cs.ec_rl[k[1]].d += w * (x - part[0]), cs.ec_rl[k[1]].n += w;
     if (csp.ec & 4) cs.ec_lo[k[2]].d += w * (x - part[1]), cs.ec_lo[k[2]].n += w;
