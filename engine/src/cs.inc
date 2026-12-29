@@ -284,8 +284,8 @@ typedef struct {
     CsStack stack[CS_MAXPLY + 12];
     int16_t cm[3][NCELL];       // 応手 [相手の色][相手の直前の升] (-1 = なし)
     int pv[CS_MAXPLY + 2][CS_MAXPLY + 2], pvlen[CS_MAXPLY + 2];
-    int rootgen;            // 1 = 根の候補を並べている (範囲が広い、§4.1)
-    // 候補の範囲 (§4.1): 空点ごとの、周り 5x5 に入る石の数 (差分で持つ)
+    int rootgen;            // 1 = 根の候補を並べている (連珠ではここだけ範囲が広い、§4.1)
+    // 候補の範囲 (§4.1): 空点ごとの、範囲 (連珠は周り 5x5、ほかは 7x7 + 直線 4 マス) に入る石の数 (差分で持つ)
     uint16_t cnt[NCELL];
     int16_t fb[MAX_MOVES + 16][P4_COUNT];   // [石の数] 禁じ手の形の黒の空点を pat4 の等級ごとに数えた数 (P4' の数 = p4cnt − これ)
     int16_t p43[MAX_MOVES + 16][3];         // [石の数][色] いちばん新しく確かめられた四三の点 (-1 = なし、§4.2)
@@ -315,8 +315,8 @@ static _Thread_local CsState *cs_cur;
 static const int CS_DIR[4] = {1, STRIDE, 1 - STRIDE, 1 + STRIDE};
 static const int CS_DIDX[4] = {0, 1, 3, 2};
 
-static int cs_offnear[24];     // 根より下の候補の範囲: 5x5
-static int cs_offroot[56];     // 根の候補の範囲: 7x7 + 直線 4 マス
+static int cs_offnear[24];     // 連珠の、根より下の候補の範囲: 5x5
+static int cs_offroot[56];     // 根の候補の範囲 (連珠でなければ、その下も): 7x7 + 直線 4 マス
 static int cs_offvcf[40], cs_noffvcf;
 static int cs_offs_ok;
 
@@ -351,7 +351,10 @@ static inline int cs_edge_far(const Board *b, int p) {
 }
 
 static inline void cs_cnt_add(int p, int delta) {
-    for (int i = 0; i < 24; i++) cs.cnt[p + cs_offnear[i]] += (uint16_t)delta;
+    if (cs_renju)
+        for (int i = 0; i < 24; i++) cs.cnt[p + cs_offnear[i]] += (uint16_t)delta;
+    else
+        for (int i = 0; i < 56; i++) cs.cnt[p + cs_offroot[i]] += (uint16_t)delta;
 }
 
 // 着手の後に、禁じ手の形の黒の空点の数を差分で直す (変わった空点は盤の取り消しの記録にある。石のあるマスの pidx は置く前のまま)
@@ -453,7 +456,7 @@ static int cs_candidates(const Board *b, int *out) {
         return n;
     }
     int x0, x1, y0, y1;
-    if (cs.rootgen) {
+    if (cs.rootgen && cs_renju) {
         board_area(b, 3, &x0, &x1, &y0, &y1);
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++) {
@@ -466,7 +469,7 @@ static int cs_candidates(const Board *b, int *out) {
             }
         return n;
     }
-    board_area(b, 2, &x0, &x1, &y0, &y1);
+    board_area(b, cs_renju ? 2 : 3, &x0, &x1, &y0, &y1);
     for (int y = y0; y <= y1; y++) {
         int q = to_pos(x0, y);
         for (int x = x0; x <= x1; x++, q++)
